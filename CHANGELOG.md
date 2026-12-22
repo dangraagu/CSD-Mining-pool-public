@@ -1,6 +1,39 @@
 # Changelog
 
-## Unreleased — the bundled relay is off by default
+## Unreleased — Windows mines again, and the bundled relay is off by default
+
+### Windows: run `install-csd-miner.bat` once more
+
+- **`mine-auto.bat` has closed before it mined in every release so far** (v0.1.5 to
+  v0.2.4), and the one-click installer ends by starting it. `mine-all-gpus.bat` did mine,
+  but since v0.1.10 it has not fetched a new version by itself. Both are repaired.
+- **Scripts that are already on a PC cannot repair themselves.** Close all miner windows,
+  and stop the Windows service if you installed it. Then run `install-csd-miner.bat` once
+  more, in the folder where your scripts are. It fetches the two launchers and the two
+  service scripts again, and keeps your saved address. If you use `create-wallet.bat` or
+  `csd-dashboard.bat`, download them again by hand.
+- What was wrong. Each fault hid the next one:
+  - In `mine-auto.bat` the `)` in `GPU(s).` ended the block that the line is in.
+  - So did a `)` in the path, as in `mine-auto (1).bat`, which is what a browser calls a
+    file that is downloaded a second time. `create-wallet.bat` had this fault too, but
+    only for a Windows user with a `)` in the name of the user folder.
+  - After an update of itself `mine-auto.bat` would not have started again from a folder
+    with a `&`, a `%`, or a letter that the console does not have (such as `ø` on an
+    American PC), nor in a Windows Terminal older than version 1.17 (May 2023).
+  - The `.bat` files were published with LF line ends, and then cmd.exe does not find
+    every label. They are now stored with CRLF, so every download has it.
+  - The check for a new version read `48` instead of `0.2.4`, because PowerShell hands
+    that file over as bytes. So no version was ever new, and once the miner had been
+    downloaded, `mine-auto.bat` would not even have started it. Both scripts now use
+    `curl` for this check, as for the other files.
+- **`csd-dashboard.bat` did not start either**, because of the line ends, and its
+  `--update` always refused, because it too took the bytes for text. Both work now.
+- When GitHub does not answer, `mine-auto.bat` now says so, and when it will try again.
+- **A new test runs the whole files in the real cmd.exe**
+  (`tests/launcher_whole_file_bat.sh`), and the release build now runs the Windows tests
+  on Windows. Until now they were skipped there, and most ran only pieces of the files.
+
+### The bundled relay is off by default
 
 - **The start scripts no longer start `csd-relay-node`, and they stop one that is
   still running** (`mine-auto.sh` and HiveOS `h-run.sh`). Mining does not need it. It

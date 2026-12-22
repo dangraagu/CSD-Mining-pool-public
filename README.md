@@ -31,13 +31,21 @@ miner / pool client for it, maintained by the chain's operator.
 
 Easiest path — no toolchain, no manual download:
 
-1. Download **`install-csd-miner.bat`** from this repo (or from a release).
+1. Download **`install-csd-miner.bat`** from this repo.
 2. Double-click it.
 
 It auto-detects your GPU (NVIDIA / AMD, else CPU), installs the VC++ runtime via
 `winget` if needed, downloads the matching prebuilt binary from the latest
 GitHub Release, asks for your addr20 payout address the first time (and remembers
 it), then starts mining. To force a build: `install-csd-miner.bat nvidia|amd|cpu`.
+
+**Did you install before v0.2.5? Run `install-csd-miner.bat` once more**, in the folder
+where your scripts are. Close all miner windows first, and stop the Windows service if you
+installed it: Windows does not let the installer replace a miner that is running. In
+earlier versions `mine-auto.bat` closed before it mined, and `mine-all-gpus.bat` did not
+fetch new versions by itself. Scripts that are already on your PC cannot repair themselves.
+The installer fetches the launchers and the service scripts again, and keeps your saved
+address. If you use `create-wallet.bat` or `csd-dashboard.bat`, download them again by hand.
 
 Prefer to run the binary yourself? Grab the matching
 `csd-pool-miner-<nvidia|amd|cpu>.exe` from
