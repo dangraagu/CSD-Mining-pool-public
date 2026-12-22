@@ -40,7 +40,11 @@
   when a connection was lost later. Until now it ended when its very first connection
   failed, for example because the pool was restarting or the network was not up yet.
   `mine-auto`, HiveOS, the Windows service and systemd started it again, but a miner
-  from `mine-all-gpus`, or one started by hand, stood still until somebody looked.
+  from `mine-all-gpus`, or one started by hand, stood still until somebody looked. On a
+  rig with several cards so did a single card: `mine-auto` waits until all its miners
+  have ended, and HiveOS looks after the first card only.
+- So `CSD_ON_CRASH` is no longer called just because the pool cannot be reached at the
+  start. It is called as before when the miner itself keeps ending.
 - The log says that it waits, and why: `stratum: no connection to ... yet`.
 - It still ends, and now says why, when the pool does not accept the payout address.
 

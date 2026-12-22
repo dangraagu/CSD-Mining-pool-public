@@ -130,6 +130,7 @@ function Draw {
     Line @('  Is the miner running with --stats-port ?') @('Gray')
     Line @('  HiveOS sets 3380. Standalone: add --stats-port 3380') @('Gray')
     Line @('  to your mine command, or pass --port N.') @('Gray')
+    Line @('  There are no stats either while the miner waits for the pool: see its log.') @('Gray')
     if(-not $once){ Line @('  retrying every '+$refresh+'s - Ctrl-C to quit') @('DarkGray') }
     return
   }

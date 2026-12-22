@@ -200,6 +200,10 @@ before tagging. This is the single gate that would have stopped v0.2.0.
       runs. Run `csd-gpu-miner-hiveos-seed` (= the CPU build) in the sandbox.
 - [ ] **No `GLIBC_* not found`, no immediate exit, no relaunch loop** on any
       binary. Any such failure `[BLOCKING]` — do not tag.
+- [ ] **Each log says `stratum: connected to`**, and for a GPU build also
+      `backend=cuda ready` or `backend=opencl ready`. The miner waits when it cannot
+      reach the pool, and the GPU part starts only after the connection. So "it is still
+      running" proves nothing by itself. `[BLOCKING]`
 
 ## Phase 6 — Real-rig accepted-share canary `[HUMAN][BLOCKING]` — BEFORE the tag, never after
 

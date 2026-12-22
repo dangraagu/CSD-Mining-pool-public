@@ -166,6 +166,7 @@ render() {
     printf "  Is the miner running with ${C_B}--stats-port${C_0} ?\n"
     printf "  HiveOS sets 3380 automatically. Standalone: add ${C_B}--stats-port 3380${C_0}\n"
     printf "  to your mine command, or set ${C_B}CSD_STATS_PORT${C_0} / pass ${C_B}--port N${C_0}.\n"
+    printf "  There are no stats either while the miner waits for the pool: see its log.\n"
     [ "$ONCE" = 0 ] && printf "\n  ${C_D}retrying every %ss · q / Ctrl-C to quit${C_0}\n" "$REFRESH"
     [ "$_tty" = 1 ] && printf '\033[J'
     return
