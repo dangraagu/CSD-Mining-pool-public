@@ -265,8 +265,9 @@ anything fails the rig falls back to card 0 only, never a brick.
 > the command line wins — so a `--device 0` in that box overrides the launcher's
 > per-card assignment and collapses **every** process onto card 0. The rig looks
 > like it is mining N GPUs and mines one. Current glue strips a stray `--device`
-> and warns, but the glue only refreshes on a Flight-Sheet re-apply. Choose cards
-> with `--gpu-id`, never `--device`.
+> and warns, but the glue does not update itself
+> ([how to get the current one](docs/HIVEOS.md#getting-the-current-start-scripts)).
+> Choose cards with `--gpu-id`, never `--device`.
 
 > **Keep *Extra config arguments* on ONE line, space-separated.** `h-run.sh`
 > matches ` --gpu-id ` (or `--gpu-id=`) inside a single flag string. Split your
@@ -340,7 +341,7 @@ for /L %%i in (0,1,5) do start "CSD GPU%%i" "%MINER%" --address %ADDR% ^
 (The `338%%i` port trick is good for up to 10 cards; past that, write the lines
 out.) `mine-all-gpus.bat` does the same fan-out — also without `--stats-port`.
 
-### ⚠️ HiveOS under-reports ~1/N until you re-apply the Flight Sheet
+### ⚠️ HiveOS under-reports ~1/N until the current start scripts are installed
 
 `h-stats.sh` used to scrape a **single** stats port (`CUSTOM_API_PORT`, default
 `3380`), which is **device 0's**. The extra cards report on `3381`, `3382`, … and
@@ -348,18 +349,19 @@ were never summed, so an N-card rig reads roughly **1/N of its real hashrate** o
 the HiveOS dashboard. The current glue probes the whole port range and merges
 what it finds, one `hs[]` entry per card.
 
-> **The fix does not reach your rig on its own — re-apply the Flight Sheet.**
+> **The fix does not reach your rig on its own.**
 > `h-run.sh` self-updates the **miner binary** only (see
 > [Notes](docs/HIVEOS.md#notes)); the HiveOS glue around it (`h-run.sh`,
-> `h-config.sh`, `h-stats.sh`) is installed from the tarball and **only refreshes
-> on a Flight-Sheet re-apply**. A rig that has been up since before the fix keeps
-> reporting ~1/N however current its binary is. Re-apply once — that is the whole
-> procedure.
+> `h-config.sh`, `h-stats.sh`) is installed from the tarball and stays as it is
+> until the package is installed again. A rig that has been up since before the
+> fix keeps reporting ~1/N however current its binary is. Applying the same Flight
+> Sheet once more is not enough. See
+> [Getting the current start scripts](docs/HIVEOS.md#getting-the-current-start-scripts).
 
-After a re-apply the HiveOS tile **should** show a rate per card and a total in
+After that the HiveOS tile **should** show a rate per card and a total in
 line with the pool. That path has not yet been confirmed on a real multi-GPU rig,
-so treat it as expected-not-proven: **if your tile still reads low after a
-re-apply, please tell us** — open an issue with the output of the per-port probe
+so treat it as expected-not-proven: **if your tile still reads low after
+that, please tell us** — open an issue with the output of the per-port probe
 (step 2 below) and of `h-stats.sh` itself.
 
 **The cards are mining either way — only the number is wrong.** The pool has
@@ -519,8 +521,9 @@ restart the miner on the new build:
   `mine-auto` after setup, so the one-click path polls for updates too.
 - **HiveOS** now self-updates as well: `h-run.sh` checks at startup *and* on a
   background ~15-min poll, verifies, swaps, and bounces the miner so HiveOS
-  relaunches on the new binary — no Flight Sheet change needed. See
-  [docs/HIVEOS.md](docs/HIVEOS.md).
+  relaunches on the new binary — no Flight Sheet change needed. This covers the
+  miner, not the start scripts around it: see
+  [Getting the current start scripts](docs/HIVEOS.md#getting-the-current-start-scripts).
 - **systemd (native Linux service)** — run the miner 24/7 under `systemd` with
   auto-restart and the same fail-closed auto-update timer. See
   [`deploy/systemd/`](deploy/systemd/) ([README](deploy/systemd/README.md)).
@@ -529,6 +532,33 @@ restart the miner on the new build:
 rate-limit, SHA mismatch, partial download, disk full) is logged and the rig
 keeps mining on the binary it already has — an update problem can never strand or
 brick a rig.
+
+### The bundled relay is off
+
+Each release also contains a network helper for Linux and HiveOS, `csd-relay-node`.
+**Mining does not need it.** Up to v0.2.4 the start scripts started it next to the
+miner. It keeps asking an explorer address that now answers with a web page instead
+of chain data, and that can add up to about 3 GB of downloads a day.
+
+`mine-auto.sh` and the HiveOS start script no longer start it, and they stop one
+that is still running. (No release contains a relay for Windows.)
+
+- **A machine where you no longer start the miner** may still have a relay running.
+  Stop it with `pkill -x csd-relay-node`.
+- **To run it anyway:** set `CSD_RELAY=1` before you start `mine-auto.sh`. On HiveOS,
+  see [docs/HIVEOS.md](docs/HIVEOS.md#the-bundled-relay-is-off). `CSD_NO_RELAY=1`
+  still always keeps it off.
+- **Nothing is deleted.** If you do not use the relay, you can delete what it left
+  on a Linux machine yourself:
+
+  | What | Where |
+  |---|---|
+  | Chain data | the folder `~/.local/share/csd-relay` |
+  | Program and log | `csd-relay-node` and `relay.log` in `~/.local/share/csd-pool-miner` |
+  | Its own files | `relay-wallet.json` and `relay-push-peers.txt` in the same folder, and `~/.config/csd-pool-miner/relay-blacklist.txt` |
+
+  `relay-wallet.json` is a placeholder that the start script made for the relay. Your
+  payouts go to your own address, never to this one.
 
 ## Reliability (watchdog + auto-reconnect)
 

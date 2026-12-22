@@ -47,7 +47,7 @@ The rig then authorizes as `<address>.solo`: your shares are excluded from the p
 
 **On HiveOS you do not have to do any of that.** `h-run.sh` fans out for you: it counts the cards (`nvidia-smi -L`, or `clinfo` on AMD), launches devices `1..N-1` in the background with `--device <i> --stats-port <3380+i>`, then `exec`s device 0 on `3380`. Shipped since v0.1.19 — apply the Flight Sheet from the steps above and every card mines. Every probe is fail-soft: if a probe or a spawn fails the rig degrades to card 0 only, never a brick.
 
-> ⚠️ **Never put `--device` in *Extra config arguments*.** The launcher emits `--device <i>` *before* your extra flags and the **last** `--device` on the command line wins — so a `--device 0` in that box overrides the launcher's per-card assignment and collapses **every** process onto card 0. The rig looks like it is mining N GPUs and mines one. Current glue strips a stray `--device` and logs a `h-config: WARNING` instead, but **the glue only refreshes when you re-apply the Flight Sheet** — a rig that hasn't been re-applied is still exposed. Use `--gpu-id` to choose cards; never `--device`.
+> ⚠️ **Never put `--device` in *Extra config arguments*.** The launcher emits `--device <i>` *before* your extra flags and the **last** `--device` on the command line wins — so a `--device 0` in that box overrides the launcher's per-card assignment and collapses **every** process onto card 0. The rig looks like it is mining N GPUs and mines one. Current glue strips a stray `--device` and logs a `h-config: WARNING` instead, but **the glue does not update itself** — a rig with an old package is still exposed ([how to get the current one](#getting-the-current-start-scripts)). Use `--gpu-id` to choose cards; never `--device`.
 
 ### Skipping a bad card — `--gpu-id`
 
@@ -65,13 +65,13 @@ That mines cards 0, 2 and 3 and leaves card 1 idle.
 
 Ids at or beyond the detected GPU count are ignored, and the stats port always follows the device index (card 2 → `3382`) whether or not card 1 was included.
 
-### ⚠️ HiveOS under-reports ~1/N until you re-apply the Flight Sheet
+### ⚠️ HiveOS under-reports ~1/N until the current start scripts are installed
 
 `h-stats.sh` used to scrape a **single** stats port (`CUSTOM_API_PORT`, default `3380`), which is **device 0's**. The extra cards report on `3381`, `3382`, … and were never summed — so an N-card rig reads roughly **1/N of its real hashrate** on the HiveOS dashboard. The current glue probes the whole port range and merges what it finds, one `hs[]` entry per card.
 
-> ⚠️ **The fix does not reach your rig on its own — re-apply the Flight Sheet.** `h-run.sh` self-updates the **miner binary** only (see [Notes](#notes)); the glue around it (`h-run.sh`, `h-config.sh`, `h-stats.sh`) is installed from the tarball and **only refreshes on a Flight-Sheet re-apply**. A rig that has been up since before the fix keeps reporting ~1/N however current its binary is. Re-apply once — *Flight Sheets → your sheet → Apply* — and that is the whole procedure. Same one-time re-apply as the pre-0.1.17 glue upgrade in [Notes](#notes); if you have already done that one, do it again for this.
+> ⚠️ **The fix does not reach your rig on its own.** `h-run.sh` self-updates the **miner binary** only (see [Notes](#notes)); the glue around it (`h-run.sh`, `h-config.sh`, `h-stats.sh`) is installed from the tarball and stays as it is until the package is installed again. A rig that has been up since before the fix keeps reporting ~1/N however current its binary is. Install the current package once: see [Getting the current start scripts](#getting-the-current-start-scripts).
 
-After a re-apply the tile **should** show a rate per card and a total in line with the pool. That path has not yet been confirmed on a real multi-GPU rig, so treat it as expected-not-proven: **if your tile still reads low after a re-apply, please tell us** — open an issue with the output of step 3 below and of `h-stats.sh` itself.
+After that the tile **should** show a rate per card and a total in line with the pool. That path has not yet been confirmed on a real multi-GPU rig, so treat it as expected-not-proven: **if your tile still reads low after that, please tell us** — open an issue with the output of step 3 below and of `h-stats.sh` itself.
 
 **The cards are mining either way; only the number is wrong.** The pool has always counted every card. Measured in the field on a real 6-GPU rig: HiveOS showed **1.64 GH/s** while the pool measured **11.68 GH/s** from that rig's submitted shares — a ~7× under-report on a completely healthy rig. **Do not restart or rebuild a rig on the strength of the HiveOS tile** — check the pool dashboard first (below), because chasing this number is chasing a fault that is not there.
 
@@ -135,12 +135,12 @@ Because `h-run.sh` gives every process its own `--device <i>`, **each card repor
 
 - **The Pool URL field is ignored** (the pool is compiled into the binary) but HiveOS still requires it non-blank — use `stratum+tcp://127.0.0.1:1` as shown above and never point it at a real pool.
 - **Do not put `--pool` in Extra config arguments** — the miner will reject it and won't start.
-- **Updating is now automatic — you do not need to touch the Flight Sheet again.** `h-run.sh` self-updates the miner on this rig:
+- **The miner updates itself.** `h-run.sh` self-updates the miner on this rig (the start scripts around it do not, see [Getting the current start scripts](#getting-the-current-start-scripts)):
   - **At every start** it checks the latest GitHub release and, if a newer version is published, downloads the matching build, **verifies its SHA-256 against the release `SHA256SUMS`**, and atomically swaps it in *before* launching — so a rig that has been off comes back up current.
   - **While running** a background poll checks roughly every 15 minutes (`CHECK_MIN`); when a newer version verifies, it swaps the binary and bounces the miner so HiveOS relaunches on the new build.
   - **Fail-safe:** any update failure (no network, GitHub rate-limit, SHA mismatch, partial download, disk full) is logged and the rig keeps mining on the **existing** binary — an update problem never strands or bricks a rig. Update activity is written to the miner log under `/var/log/miner/csdpool/`.
-  - The **Installation URL above is the non-staling `releases/latest/download/` form**, so re-running the install (or adding a new rig) always pulls the current release. You only ever need to re-apply the Flight Sheet to *reinstall the glue* (e.g. after a HiveOS image wipe), not to update the miner.
-- **Upgrading from a pre-0.1.17 rig:** the auto-detect + auto-fetch of the right GPU build lives in the *glue* (`h-run.sh`/`h-config.sh`), which only refreshes when the Flight Sheet is re-applied. A rig installed before 0.1.17 needs a **one-time Flight-Sheet re-apply** to pick up the new glue; after that it self-updates as above.
+  - The **Installation URL above is the non-staling `releases/latest/download/` form**, so a new rig always gets the current release.
+- **Upgrading from a pre-0.1.17 rig:** the auto-detect + auto-fetch of the right GPU build lives in the *glue* (`h-run.sh`/`h-config.sh`), which does not update itself. A rig installed before 0.1.17 has to [install the current package once](#getting-the-current-start-scripts); after that the miner self-updates as above.
 - **Rig shows "online" but 0 H/s?** It almost always means the rig is running the CPU seed with no GPU build (the bug the auto-detect fixes) or an address problem. Open the Hive Shell (or SSH) and check the launcher log:
 
   ```sh
@@ -148,6 +148,46 @@ Because `h-run.sh` gives every process its own `--device <i>`, **each card repor
   ```
 
   Look for the variant the launcher resolved and any `WARNING` lines (e.g. a `--backend cuda` requested on a box with no NVIDIA driver). Then re-apply the Flight Sheet so the rig re-detects and fetches the correct GPU build.
+
+## Getting the current start scripts
+
+The miner on your rig updates itself. The start scripts around it (`h-run.sh`, `h-config.sh`, `h-stats.sh`) do not. They are part of the package, so a change in them reaches your rig only when the package is installed again.
+
+**Applying the same Flight Sheet once more is not enough.** HiveOS only checks whether it already has a package with that file name. With the Installation URL from the steps above the name is always `csdpool.tar.gz`, so HiveOS answers *"Already installed"* and keeps the old scripts. Do one of these instead:
+
+- **In the Hive Shell** (or over SSH as `root`), as one line:
+
+  ```sh
+  /hive/miners/custom/custom-get https://github.com/dangraagu/CSD-Mining-pool-public/releases/latest/download/csdpool.tar.gz -f && miner restart
+  ```
+
+  Do not leave out `miner restart`. The first command replaces the whole `csdpool` folder, also the file with your payout address, and the restart writes that file again from the Flight Sheet.
+
+  If the command ends with an error, for example because the download failed, run the same line again until it succeeds. HiveOS removes the old package before it downloads the new one, so until then the rig cannot start the miner again.
+
+- **In the Flight Sheet:** set the Installation URL to the package with the version number in its name, and apply. Take the number from the [releases page](https://github.com/dangraagu/CSD-Mining-pool-public/releases):
+
+  ```
+  https://github.com/dangraagu/CSD-Mining-pool-public/releases/download/v<version>/csdpool-<version>.tar.gz
+  ```
+
+Changes that you made in the `csdpool` folder yourself are gone afterwards.
+
+## The bundled relay is off
+
+The package also contains a network helper, `csd-relay-node`. **Mining does not need it.** Up to v0.2.4, `h-run.sh` started it next to the miner. It keeps asking an explorer address that now answers with a web page instead of chain data, and that can add up to about 3 GB of downloads a day.
+
+The current `h-run.sh` does not start it, and stops one that is still running. The log says so (the second line only if one was running):
+
+```
+[h-run] relay: off. Mining does not need it. (CSD_RELAY=1 in h-manifest.conf turns it on.)
+[h-run] relay: stopped a running csd-relay-node (PID 1234). Mining does not need it.
+```
+
+- **An existing rig** gets this only when the package is [installed again](#getting-the-current-start-scripts). The automatic update of the miner does not bring it.
+- **A rig that now mines something else** never runs our script again, so a relay may still be running there. Stop it with `sudo pkill -x csd-relay-node`.
+- **To run it anyway:** remove the `#` in front of `CSD_RELAY=1` at the end of `/hive/miners/custom/csdpool/h-manifest.conf`, and run `miner restart`. A new installation of the package turns it off again.
+- **Nothing is deleted.** If you do not use the relay, you can delete `/var/lib/csd-relay` and `/var/log/miner/csdpool/csd-relay-node.log` yourself.
 
 ## Live terminal dashboard
 

@@ -7,7 +7,7 @@ a public release — do not tag from memory.
 **Why this doc exists (read first).** Fleet miner releases **auto-update with no
 clawback**: the moment a tag's assets publish, every rig's `h-run.sh` (HiveOS)
 and `mine-auto.{sh,bat}` (systemd/Windows) self-updates to it within ~15 min
-(see `docs/HIVEOS.md` "Updating is now automatic"). A bad tag reaches the whole
+(see `docs/HIVEOS.md` "The miner updates itself"). A bad tag reaches the whole
 fleet before anyone can react — there is no recall. This is exactly how:
 
 - **v0.2.0** shipped Linux binaries linked against the runner's glibc 2.39 and
@@ -249,6 +249,11 @@ with no clawback, the tag push is the point of no return.
       a fleet-bricking regression must be caught here, not by the fleet).
 - [ ] **Explicit human "go" to tag.** Do not self-authorize. Batch fixes into one
       release; do not churn the fleet with back-to-back tags.
+- [ ] **Merge to `main` and tag directly after each other.** `install-csd-miner.{sh,bat}`
+      takes the launcher from `main`, but the launcher updates itself from the latest
+      release. Merged but not released: a fresh machine swaps the new launcher for the
+      old one until the release is out. Released but not merged: the installer and the
+      guides on `main` stay old.
 - [ ] **Push the tag via the release `.bat`** (it re-checks tag-free + fix-on-main
       and requires typing `YES`), or manually:
       ```bash

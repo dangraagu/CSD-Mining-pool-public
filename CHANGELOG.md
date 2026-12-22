@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased — the bundled relay is off by default
+
+- **The start scripts no longer start `csd-relay-node`, and they stop one that is
+  still running** (`mine-auto.sh` and HiveOS `h-run.sh`). Mining does not need it. It
+  keeps asking an explorer address that now answers with a web page instead of chain
+  data, and that can add up to about 3 GB of downloads a day per machine. The relay is
+  stopped first of all, before the scripts use the network. `mine-auto.bat` follows
+  the same rule, but no release has contained a relay for Windows.
+- **`CSD_RELAY=1` turns it on** (on HiveOS in `h-manifest.conf`). `CSD_NO_RELAY=1`
+  still always keeps it off.
+- **How this reaches a machine.** From v0.2.0 on, `mine-auto.sh` fetches the new
+  script together with the next miner version and switches to it at once. v0.1.11
+  to v0.1.19 switch the next time they are started, and older ones have to be
+  downloaded again. **A HiveOS rig does not get it by itself**, and applying the same
+  Flight Sheet again is not enough: see
+  [Getting the current start scripts](docs/HIVEOS.md#getting-the-current-start-scripts).
+  The guides said otherwise and are corrected.
+- **If `mine-auto.sh` stopped with `Permission denied` when this version came out, start
+  it once more with the same command.** It replaces itself and starts the new file. If
+  Linux may not run that file (a folder mounted `noexec`, or a FAT stick), v0.2.0 to
+  v0.2.4 end right there and leave the machine without a miner.
+- **Nothing is deleted.** The README lists what the relay left on disk.
+- **The miner is unchanged.** A new test runs the miner's own header and coinbase
+  code against five real blocks mined after height 168,000 (`tests/pq_real_blocks.rs`).
+
 ## v0.2.4 — 2026-07-19 — whole-rig HiveOS stats + GPU-model reporting
 
 - **HiveOS multi-GPU stats: a rig now reports the WHOLE rig, not just GPU 0.**
