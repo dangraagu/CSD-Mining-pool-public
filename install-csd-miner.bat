@@ -230,7 +230,9 @@ echo      which cards this build detects, or reinstall with: install-csd-miner.b
 echo Press Ctrl+C to stop.
 echo(
 if exist "%~dp0mine-auto.bat" (
-  call "%~dp0mine-auto.bat" %VARIANT%
+  REM "call" reads the line twice. With "%%" the path comes in the second time only, and
+  REM a "%" in a folder name survives.
+  call "%%~dp0mine-auto.bat" %VARIANT%
 ) else (
   REM FAIL-SAFE: launcher missing -> run the installed+verified binary directly
   REM so the rig still mines (just without auto-update). Re-download mine-auto.bat

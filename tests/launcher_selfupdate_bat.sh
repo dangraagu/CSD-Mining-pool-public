@@ -134,7 +134,10 @@ if [ ! -e "$A_BAT.new" ] && [ ! -e "$A_BAT.new.sha" ]; then
 else
   fail "(a) cleanup" ".new ($( [ -e "$A_BAT.new" ] && echo present)) / .sha ($( [ -e "$A_BAT.new.sha" ] && echo present)) still present"
 fi
-A_RUNS="$(grep -c '^RAN' "$A_BAT.runlog" 2>/dev/null || echo 0)"
+for _ in $(seq 1 30); do     # the relaunched one needs a moment, and on a busy machine more than that
+  A_RUNS="$(grep -c '^RAN' "$A_BAT.runlog" 2>/dev/null || echo 0)"
+  [ "${A_RUNS:-0}" -ge 2 ] && break; sleep 1
+done
 if [ "${A_RUNS:-0}" -ge 2 ]; then
   ok "(a) GOOD .new promoted: helper RELAUNCHED the updated launcher (runlog has $A_RUNS runs)"
 else

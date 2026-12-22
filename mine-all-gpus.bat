@@ -146,7 +146,9 @@ REM req/hr/IP, so a farm behind one public IP gets 403 + an empty tag + a frozen
 REM fleet). The CDN download has no per-IP limit. Empty on offline/404 -> clean
 REM no-op (keep mining); we never fall back to the rate-limited API.
 set "LATEST="
-for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "try { $t=(Invoke-WebRequest -Uri 'https://github.com/%REPO%/releases/latest/download/latest-version.txt' -Headers @{'User-Agent'='csd-miner'} -UseBasicParsing).Content; ($t -split \"`n\")[0].Trim().TrimStart('v') } catch { '' }"`) do set "LATEST=%%v"
+REM With curl, like the other files. Invoke-WebRequest hands this file over as bytes, not
+REM as text: the version became "48" (the code of "0"), and no update was ever seen.
+for /f "usebackq delims=" %%v in (`curl -L -f -s -m 60 "https://github.com/%REPO%/releases/latest/download/latest-version.txt"`) do set "LATEST=%%v"
 if not defined LATEST goto :eof
 
 REM Decide whether LATEST is newer than INSTALLED. Prefer the binary's OWN

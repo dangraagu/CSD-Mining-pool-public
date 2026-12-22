@@ -33,7 +33,7 @@ echo(
 
 REM --- 1. Ensure the miner binary is present (download if missing) ---
 if exist "%BIN%" (
-  echo Miner binary already present: %BIN%
+  echo Miner binary already present: !BIN!
 ) else (
   echo Downloading the miner ^(%EXE%^) ...
   where curl >nul 2>&1

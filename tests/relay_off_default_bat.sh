@@ -8,8 +8,8 @@
 # stand-ins with names that are unique to this run, so a real relay or miner on
 # this machine is never touched. They end by themselves after a minute.
 #
-# Every case runs twice: with CRLF line ends (a Windows checkout) and with LF only
-# (the file as the release and raw.githubusercontent.com publish it). Both in code
+# Every case runs twice: with CRLF line ends (as the file is stored now) and with LF
+# only (as it was published up to v0.2.4, or saved by an editor). Both in code
 # page 65001: with LF only, cmd.exe then loses its place in a file that has other
 # characters than plain ASCII, and starts reading in the middle of a line. The same
 # happens on Chinese Windows (936). mine-auto.bat must therefore be plain ASCII.

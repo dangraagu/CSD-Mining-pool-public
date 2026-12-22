@@ -167,7 +167,7 @@ if defined CSD_GPU_IDS (
   set "DEVLIST="
   set /a LAST=!NGPU!-1
   for /l %%i in (0,1,!LAST!) do set "DEVLIST=!DEVLIST! %%i"
-  echo Rig has !NGPU! GPU(s).
+  echo Rig has !NGPU! GPU^(s^).
 )
 REM First-run banner: which build is running and where its per-GPU logs land.
 echo Selected build: %VARIANT%   (binary: %BIN%)
@@ -238,6 +238,7 @@ if exist "%SELF_NEW%" (
       echo [%time%] launcher self-update: a verified new launcher is staged ^(SHA-256 re-checked^) - applying via safe pre-spawn handoff, then relaunching.
       set "SELF_HELPER=%DIR%\csd-launcher-promote.cmd"
       set "SELF_CRUMB=%DIR%\csd-launcher-promote.log"
+      set "SELF_PATH=%~f0"
       REM Build the helper line-by-line with SIMPLE quoting. We deliberately use a
       REM GOTO-based bounded retry (NOT a for/!flag! loop): a generated .cmd would
       REM need escaped delayed-expansion bangs, which are brittle and silently
@@ -250,35 +251,43 @@ if exist "%SELF_NEW%" (
       REM .fail and relaunches the OLD launcher (so the rig keeps mining and the
       REM promote can never re-fire forever). It checks the relaunch and leaves a
       REM breadcrumb on failure instead of blindly exiting with no process.
-      REM NOTE: a single-% token (e.g. %~f0, %*) is expanded HERE by the parent and
-      REM baked into the helper as the launcher path / original args; a double-%
-      REM token (%%~f0, %%TRIES%%, %%date%%) stays literal so it is evaluated by the
-      REM HELPER at run time. %%~f0 therefore = the helper's own path (self-delete).
+      REM NOTE: a single-% token (e.g. %*) is expanded HERE by the parent and baked
+      REM into the helper as the original args; a double-% token (%%SELF_PATH%%,
+      REM %%TRIES%%, %%date%%) stays literal so it is evaluated by the HELPER at run
+      REM time. %%~f0 therefore = the helper's own path (self-delete).
+      REM The paths are never baked in. As text in a file they lose a "%", and every
+      REM letter that the console's code page does not have; then this launcher would
+      REM never start again. The helper takes them from the environment, and always
+      REM INSIDE quotes: a ")" in a path would end a block, and a "&" would split the
+      REM line. That is why the two "start" lines say "cmd /c call".
       > "!SELF_HELPER!" echo @echo off
       >>"!SELF_HELPER!" echo ping -n 4 127.0.0.1 ^>nul
-      >>"!SELF_HELPER!" echo copy /Y "%~f0" "%~f0.bak" ^>nul 2^>^&1
+      >>"!SELF_HELPER!" echo copy /Y "%%SELF_PATH%%" "%%SELF_PATH%%.bak" ^>nul 2^>^&1
       >>"!SELF_HELPER!" echo set "TRIES=0"
       >>"!SELF_HELPER!" echo :promote_retry
       >>"!SELF_HELPER!" echo set /a TRIES+=1
-      >>"!SELF_HELPER!" echo move /Y "%SELF_NEW%" "%~f0" ^>nul 2^>^&1
+      >>"!SELF_HELPER!" echo move /Y "%%SELF_NEW%%" "%%SELF_PATH%%" ^>nul 2^>^&1
       >>"!SELF_HELPER!" echo if not errorlevel 1 goto promote_ok
       >>"!SELF_HELPER!" echo if %%TRIES%% GEQ %SELF_MAX_PROMOTE% goto promote_fail
       >>"!SELF_HELPER!" echo ping -n 3 127.0.0.1 ^>nul
       >>"!SELF_HELPER!" echo goto promote_retry
       >>"!SELF_HELPER!" echo :promote_ok
-      >>"!SELF_HELPER!" echo del /f /q "%SELF_SHA%" ^>nul 2^>^&1
-      >>"!SELF_HELPER!" echo start "" cmd /c ""%~f0" %*"
-      >>"!SELF_HELPER!" echo if errorlevel 1 ^(^> "%SELF_CRUMB%" echo [promote] relaunch of UPDATED launcher failed at %%date%% %%time%% - rerun mine-auto.bat manually.^)
+      >>"!SELF_HELPER!" echo del /f /q "%%SELF_SHA%%" ^>nul 2^>^&1
+      >>"!SELF_HELPER!" echo start "" cmd /c call "%%SELF_PATH%%" %*
+      >>"!SELF_HELPER!" echo if errorlevel 1 ^(^> "%%SELF_CRUMB%%" echo [promote] relaunch of UPDATED launcher failed at %%date%% %%time%% - rerun mine-auto.bat manually.^)
       >>"!SELF_HELPER!" echo goto promote_done
       >>"!SELF_HELPER!" echo :promote_fail
-      >>"!SELF_HELPER!" echo move /Y "%SELF_NEW%" "%SELF_NEW%.fail" ^>nul 2^>^&1
-      >>"!SELF_HELPER!" echo del /f /q "%SELF_SHA%" ^>nul 2^>^&1
-      >>"!SELF_HELPER!" echo ^> "%SELF_CRUMB%" echo [promote] promote-move FAILED after %SELF_MAX_PROMOTE% attempts at %%date%% %%time%% - staged file parked as .fail; mining on the OLD launcher.
-      >>"!SELF_HELPER!" echo start "" cmd /c ""%~f0" %*"
+      >>"!SELF_HELPER!" echo move /Y "%%SELF_NEW%%" "%%SELF_NEW%%.fail" ^>nul 2^>^&1
+      >>"!SELF_HELPER!" echo del /f /q "%%SELF_SHA%%" ^>nul 2^>^&1
+      >>"!SELF_HELPER!" echo ^> "%%SELF_CRUMB%%" echo [promote] promote-move FAILED after %SELF_MAX_PROMOTE% attempts at %%date%% %%time%% - staged file parked as .fail; mining on the OLD launcher.
+      >>"!SELF_HELPER!" echo start "" cmd /c call "%%SELF_PATH%%" %*
       >>"!SELF_HELPER!" echo :promote_done
       >>"!SELF_HELPER!" echo del /f /q "%%~f0" ^>nul 2^>^&1
-      REM Launch the helper detached and exit immediately so our file is free.
-      start "" /b cmd /c ""!SELF_HELPER!""
+      REM Launch the helper detached and exit immediately so our file is free. It gets a
+      REM window of its own, and not /b: Windows Terminal before version 1.17 closes a
+      REM window as soon as its first program ends, and the helper would end with it. Then
+      REM this launcher would never come back, not even when it is started again.
+      start "" /min cmd /c ""!SELF_HELPER!""
       exit /b 0
     )
   )
@@ -335,8 +344,13 @@ REM tag, and the whole farm SILENTLY stops updating. The CDN download path has n
 REM such per-IP limit. On offline/404 LATEST stays empty and we cleanly no-op
 REM (keep mining) - we do NOT fall back to the rate-limited API.
 set "LATEST="
-for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "try { $t=(Invoke-WebRequest -Uri 'https://github.com/%REPO%/releases/latest/download/latest-version.txt' -Headers @{'User-Agent'='csd-miner'} -UseBasicParsing).Content; ($t -split \"`n\")[0].Trim().TrimStart('v') } catch { '' }"`) do set "LATEST=%%v"
-if not defined LATEST goto :eof
+REM With curl, like the other files. Invoke-WebRequest hands this file over as bytes, not
+REM as text: the version became "48" (the code of "0"), and no update was ever seen.
+for /f "usebackq delims=" %%v in (`curl -L -f -s -m 60 "https://github.com/%REPO%/releases/latest/download/latest-version.txt"`) do set "LATEST=%%v"
+if not defined LATEST (
+  echo [%time%] no answer from GitHub about the latest version. Next try in %CHECK_MIN% min.
+  goto :eof
+)
 
 REM Decide whether LATEST is newer than INSTALLED. Prefer the miner's OWN
 REM check-update (one tested semver compare: 0.1.10 > 0.1.9). If the installed
@@ -538,6 +552,9 @@ set "SELF_CUR="
 for /f "usebackq delims=" %%h in (`powershell -NoProfile -Command "try { (Get-FileHash -Algorithm SHA256 -LiteralPath '%~f0').Hash.ToLower() } catch { '' }"`) do set "SELF_CUR=%%h"
 if /i "!SELF_CUR!"=="!SELF_WANT!" (
   del /f /q "!SELF_DL!" >nul 2>&1
+  REM An older launcher that was staged before must not come back at the next start.
+  del /f /q "%SELF_NEW%" >nul 2>&1
+  del /f /q "%SELF_SHA%" >nul 2>&1
   goto :eof
 )
 
