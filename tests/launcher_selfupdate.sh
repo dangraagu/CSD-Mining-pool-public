@@ -300,9 +300,9 @@ reexec_case() {
   # `set -euo pipefail` MATCHES production (mine-auto.sh line 2) so the harness
   # exercises reexec_new_launcher under the SAME shell options the rig runs it
   # with — a -e-less harness could green-light a `set -e`/exec-failure brick that
-  # production would hit. Case V's failed exec must still fall through to the
-  # miner-recovery path (execfail + the fn being a `||` left operand keep -e from
-  # aborting); this harness proves it does under real -e.
+  # production would hit. The failed execs of cases V and V2 must still fall through
+  # to the miner-recovery path, and leave errexit and the stop handler as they were.
+  # (execfail and the `||` around the call are not enough: see reexec_new_launcher.)
   CSD_SOURCE_ONLY=1 CASE_DIR="$work" \
   bash -c '
     set -euo pipefail
@@ -316,7 +316,8 @@ reexec_case() {
     '"$gen_preset"'
     rc=0
     reexec_new_launcher "'"$sha"'" || rc=$?
-    echo "RC=$rc"
+    case "$-" in *e*) e=on ;; *) e=off ;; esac
+    echo "RC=$rc ERREXIT=$e $(trap -p TERM)"
   '
 }
 
@@ -387,6 +388,19 @@ if [ "$V_RC" != "RC=0" ] && [ -n "$V_RC" ] \
   ok "V re-exec: failed exec (execfail) falls through → miners RESTARTED on the old launcher, crumb written"
 else
   fail "V re-exec execfail fall-through" "expected rc!=0 + calls=stop,start + crumb; got rc=$V_RC calls=[$V_CALLS]"
+fi
+
+# ── V2. The same when Linux may not run the file at all ───────────────────────
+# "Permission denied" (126): a folder mounted noexec, or a FAT stick. A file without
+# any x bit gives the same answer, also to root. On Windows chmod changes nothing;
+# there the missing interpreter still makes the exec fail.
+V2_OUT="$(reexec_case V2 "$EXEC_FAIL" GOOD 'chmod a-x "$SELF_PATH"' "" 2>&1 || true)"
+V2_CALLS="$( { cat "$SANDBOX/reexec-V2/calls" 2>/dev/null || true; } | tr '\n' ',')"
+if [[ "$V2_OUT" == *"RC=1 ERREXIT=on trap -- 'cleanup' "*TERM* ]] && [ "$V2_CALLS" = "stop,start," ] \
+   && [ -f "$SANDBOX/reexec-V2/launcher-reexec-refused.txt" ]; then
+  ok "V2 re-exec: \"Permission denied\" → miners RESTARTED on the old launcher, crumb written, errexit and stop handler in place"
+else
+  fail "V2 re-exec Permission denied" "expected RC=1 ERREXIT=on, TERM trap 'cleanup', calls=stop,start + crumb; got calls=[$V2_CALLS] out=[$(printf '%s' "$V2_OUT" | tail -n 1 | cut -c1-200)]"
 fi
 
 # ── W. Happy path: execs the NEW launcher with the ORIGINAL argv, generation 1 ─

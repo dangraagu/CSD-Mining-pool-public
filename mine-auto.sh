@@ -691,21 +691,23 @@ reexec_new_launcher() {
     reexec_refuse "re-exec generation cap reached (gen $CSD_REEXEC_GEN > 3) — falling back to next-manual-restart behaviour"
     return 1
   fi
-  # g5: staged handoff. stop_miners kills miners + relay cleanly. `shopt -s
-  # execfail` makes a FAILED exec of an EXISTING-but-unexecutable file (rc 126:
-  # noexec mount, exec-format, missing interpreter) RETURN here instead of
-  # exiting — g1 already proved $SELF_PATH exists+readable and g3 proved it's
-  # valid bash, so a "command not found" (rc 127, which execfail can't catch and
-  # would hard-exit) is unreachable. Under this script's `set -euo pipefail`,
-  # `set -e` is already suppressed inside this function because do_update_check
-  # invokes it as the left operand of `|| true`; the trailing `|| true` here is
-  # defensive depth so the fall-through recovery ALSO holds if the function is
-  # ever called bare. On a SUCCESSFUL exec the image is replaced and neither the
-  # `|| true` nor the recovery block below is ever reached.
+  # g5: staged handoff. stop_miners kills miners + relay cleanly. A FAILED exec must
+  # RETURN here, so that the miners are started again below. That takes `set +e` as
+  # well as `shopt -s execfail`: with errexit on, bash ends the script when Linux may
+  # not run the file ("Permission denied", exit 126: a folder mounted noexec, a FAT
+  # stick), and neither execfail nor a `||` prevents that. bash 4.4 does the same when
+  # the interpreter is missing. v0.2.0 to v0.2.4 lack the `set +e`, so there such a
+  # handoff leaves the rig without a miner until someone starts the launcher again.
+  # A failed exec also makes older bash (seen in 4.4) forget the traps, and then a
+  # stopped launcher would leave its miners running, so we set the trap again.
+  # On a SUCCESSFUL exec the image is replaced and nothing below is reached.
   echo "[$(date '+%H:%M:%S')] launcher re-exec: handing off to the refreshed launcher (generation $CSD_REEXEC_GEN, argv preserved)."
   stop_miners
   shopt -s execfail
+  set +e
   exec "$SELF_PATH" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"} || true
+  set -e
+  trap cleanup INT TERM
   # Reached ONLY when the exec itself FAILED (execfail returned control): recover
   # mining on the old in-memory launcher — the rig must never sit idle because of
   # a handoff — then log + crumb + return non-zero.

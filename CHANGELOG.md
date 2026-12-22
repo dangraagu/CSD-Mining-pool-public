@@ -21,6 +21,7 @@
   it once more with the same command.** It replaces itself and starts the new file. If
   Linux may not run that file (a folder mounted `noexec`, or a FAT stick), v0.2.0 to
   v0.2.4 end right there and leave the machine without a miner.
+  From this version on, the miners are started again.
 - **Nothing is deleted.** The README lists what the relay left on disk.
 - **The miner is unchanged.** A new test runs the miner's own header and coinbase
   code against five real blocks mined after height 168,000 (`tests/pq_real_blocks.rs`).
