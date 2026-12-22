@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — Windows mines again, and the bundled relay is off by default
+## Unreleased — Windows mines again, the miner waits for the pool, and the bundled relay is off by default
 
 ### Windows: run `install-csd-miner.bat` once more
 
@@ -33,6 +33,17 @@
   (`tests/launcher_whole_file_bat.sh`), and the release build now runs the Windows tests
   on Windows. Until now they were skipped there, and most ran only pieces of the files.
 
+### The miner waits for the pool
+
+- **When the pool does not answer as the miner starts, the miner now keeps trying**: after
+  1 second, then 2, 4 and so on, at most 30 seconds apart. That is what it already did
+  when a connection was lost later. Until now it ended when its very first connection
+  failed, for example because the pool was restarting or the network was not up yet.
+  `mine-auto`, HiveOS, the Windows service and systemd started it again, but a miner
+  from `mine-all-gpus`, or one started by hand, stood still until somebody looked.
+- The log says that it waits, and why: `stratum: no connection to ... yet`.
+- It still ends, and now says why, when the pool does not accept the payout address.
+
 ### The bundled relay is off by default
 
 - **The start scripts no longer start `csd-relay-node`, and they stop one that is
@@ -56,7 +67,7 @@
   v0.2.4 end right there and leave the machine without a miner.
   From this version on, the miners are started again.
 - **Nothing is deleted.** The README lists what the relay left on disk.
-- **The miner is unchanged.** A new test runs the miner's own header and coinbase
+- **The mining code is unchanged.** A new test runs the miner's own header and coinbase
   code against five real blocks mined after height 168,000 (`tests/pq_real_blocks.rs`).
 
 ## v0.2.4 — 2026-07-19 — whole-rig HiveOS stats + GPU-model reporting

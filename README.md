@@ -573,6 +573,10 @@ that is still running. (No release contains a relay for Windows.)
 For 24/7 rigs the miner keeps itself connected to the official CSD pool and
 earning without babysitting:
 
+- **Waits for the pool** — if the pool cannot be reached when the miner starts, or
+  hangs up before it has let the miner in, the miner keeps trying: after 1 second,
+  then 2, 4 and so on, at most 30 seconds apart. The log says so, and why. Only when
+  the pool does not accept your payout address does it stop.
 - **Connection watchdog** — if the link goes half-open (still gets work but
   silently drops your shares) or the pool stops sending new jobs, the miner forces
   a clean reconnect instead of mining into the void.

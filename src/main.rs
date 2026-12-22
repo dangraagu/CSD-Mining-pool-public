@@ -1405,9 +1405,13 @@ fn run_mining(
     // Hand the full ordered list to the client so the reader's reconnect path can
     // fail over to a backup pool (and fail back to the primary). With one
     // endpoint this is the same single-pool, no-failover behavior as before.
-    let mut client =
-        StratumClient::connect_failover(&endpoints, &stratum_user, gpu_model.as_deref())
-            .map_err(|e| anyhow::anyhow!("failed to connect to pool {endpoint}: {e}"))?;
+    // It waits here until the pool lets us in. `None` is a stop during that wait.
+    let Some(mut client) =
+        StratumClient::connect_failover(&endpoints, &stratum_user, gpu_model.as_deref(), &stop)
+            .map_err(|e| anyhow::anyhow!("failed to connect to pool {endpoint}: {e}"))?
+    else {
+        return Ok(());
+    };
 
     // G6: wire the Discord notifier into the pool client (the 30s heartbeat posts
     // an accepted-share milestone when the total grows, unless

@@ -58,6 +58,20 @@ const BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// reconnect path retries the primary again (a quiet-period failback).
 const FAILBACK_MS: u64 = 30 * 60 * 1000; // 30 min
 
+/// The pool answered `mining.authorize`, and the answer was no. The payout address
+/// is just as wrong the next time, so the first connection ends on this one. All
+/// other failures may pass.
+#[derive(Debug)]
+struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
 /// What the reader thread should do with the outcome of one `read_line`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReadAction {
@@ -399,13 +413,21 @@ impl StratumClient {
     /// GPU model in the subscribe UA (`gpu_model = None`); the production path
     /// that carries a model uses [`connect_failover`](Self::connect_failover).
     pub fn connect(endpoint: &str, worker_addr: &str) -> Result<Self> {
-        Self::connect_failover(&[endpoint.to_string()], worker_addr, None)
+        Self::connect_failover(
+            &[endpoint.to_string()],
+            worker_addr,
+            None,
+            &AtomicBool::new(false),
+        )?
+        .ok_or_else(|| anyhow!("stopped before the pool answered"))
     }
 
-    /// Connect to the PRIMARY pool (`endpoints.first()`), run the subscribe +
+    /// Connect to the pool (`endpoints.first()` is the PRIMARY), run the subscribe +
     /// authorize handshake, capture `extranonce1`/`extranonce2_size`, confirm
     /// authorize returned `true` (bail otherwise), then spawn the reader thread
-    /// with the full failover [`EndpointList`]. On a dropped connection the
+    /// with the full failover [`EndpointList`]. A pool that does not answer is tried
+    /// again until it does, see [`first_handshake`]; `Ok(None)` means that `stop`
+    /// was set while we waited for it. On a dropped connection the
     /// reader rotates through `endpoints` (and fails back to the primary after a
     /// quiet interval); a single-element list is the no-failover path.
     ///
@@ -418,13 +440,16 @@ impl StratumClient {
         endpoints: &[String],
         worker_addr: &str,
         gpu_model: Option<&str>,
-    ) -> Result<Self> {
-        let endpoint = endpoints
-            .first()
-            .ok_or_else(|| anyhow!("connect_failover needs at least one endpoint"))?;
-
-        let hs = Self::handshake(endpoint, worker_addr, gpu_model)
-            .with_context(|| format!("stratum handshake to {endpoint}"))?;
+        stop: &AtomicBool,
+    ) -> Result<Option<Self>> {
+        if endpoints.is_empty() {
+            return Err(anyhow!("connect_failover needs at least one endpoint"));
+        }
+        let mut endpoints = EndpointList::new(endpoints.to_vec());
+        let Some(hs) = first_handshake(&mut endpoints, worker_addr, gpu_model, stop)? else {
+            return Ok(None);
+        };
+        let endpoint = endpoints.current().to_string();
 
         let shared = Arc::new(Shared {
             latest_job: Mutex::new(None),
@@ -457,11 +482,12 @@ impl StratumClient {
             dispatch_frame(push, &shared);
         }
 
-        // Hand the reader the FULL ordered endpoint list (index 0 = primary it
-        // is already connected to) so its reconnect path can rotate to a backup
-        // and fail back. A one-element list is a no-op rotation.
+        // Hand the reader the FULL ordered endpoint list (index 0 = primary, and
+        // the current one is the one it is already connected to) so its reconnect
+        // path can rotate to a backup and fail back. A one-element list is a no-op
+        // rotation.
         let reader = Self::spawn_reader(
-            EndpointList::new(endpoints.to_vec()),
+            endpoints,
             worker_addr.to_string(),
             gpu_model.map(str::to_string),
             hs.reader,
@@ -473,7 +499,7 @@ impl StratumClient {
             "stratum: connected to {endpoint} (extranonce1={extranonce1}, xn2_size={xn2_size})"
         );
 
-        Ok(StratumClient {
+        Ok(Some(StratumClient {
             endpoint: endpoint.to_string(),
             worker_addr: worker_addr.to_string(),
             shared,
@@ -483,11 +509,11 @@ impl StratumClient {
             stats: None,
             notifier: None,
             last_notified_accepted: AtomicU64::new(0),
-        })
+        }))
     }
 
-    /// One full TCP connect + subscribe + authorize round. Used by both the
-    /// initial `connect()` and the reader's reconnect path. Leaves the read
+    /// One full TCP connect + subscribe + authorize round. Used by both
+    /// [`first_handshake`] and the reader's reconnect path. Leaves the read
     /// timeout set on the returned stream so subsequent reads can't hang.
     ///
     /// `gpu_model` (already normalized, see
@@ -587,7 +613,7 @@ impl StratumClient {
                 Some(2) => {
                     if let Some(err) = &resp.error {
                         if !err.is_null() {
-                            return Err(anyhow!("mining.authorize rejected: {err}"));
+                            return Err(Refused(format!("mining.authorize rejected: {err}")).into());
                         }
                     }
                     authorized = Some(resp.result.as_bool().unwrap_or(false));
@@ -601,9 +627,10 @@ impl StratumClient {
 
         let subscribe = subscribe.expect("loop exits only once Some");
         if authorized != Some(true) {
-            return Err(anyhow!(
+            return Err(Refused(format!(
                 "mining.authorize returned false for worker {worker_addr}"
-            ));
+            ))
+            .into());
         }
 
         Ok(Handshake {
@@ -1064,6 +1091,45 @@ fn dispatch_frame(line: &str, shared: &Shared) {
         // (out of scope for Task 2); ignore them.
         _ => {}
     }
+}
+
+/// The first connection of the miner. The pool may be restarting, or the network may
+/// not be up yet after a boot. So a pool that cannot be reached, or that hangs up
+/// before it has let us in, is tried again, on the next endpoint and with the same
+/// waiting times as in [`reconnect`]. (Up to v0.2.4 the miner ended here, and only
+/// some of the launchers started it again.)
+///
+/// It gives up in two cases: the pool says no to the payout address (`Err`), or
+/// `stop` is set, by Ctrl-C or a stop of the Windows service (`Ok(None)`).
+fn first_handshake(
+    endpoints: &mut EndpointList,
+    worker_addr: &str,
+    gpu_model: Option<&str>,
+    stop: &AtomicBool,
+) -> Result<Option<Handshake>> {
+    let mut backoff = BACKOFF_MIN;
+    while !stop.load(Ordering::Relaxed) {
+        let ep = endpoints.current().to_string();
+        match StratumClient::handshake(&ep, worker_addr, gpu_model) {
+            Ok(hs) => return Ok(Some(hs)),
+            Err(e) if e.is::<Refused>() => return Err(e),
+            Err(e) => tracing::warn!(
+                "stratum: no connection to {ep} yet: {e:#}; trying again in {} s",
+                backoff.as_secs()
+            ),
+        }
+        endpoints.advance();
+
+        // In short naps, so that a stop is noticed at once.
+        let nap = Duration::from_millis(200);
+        let mut waited = Duration::ZERO;
+        while waited < backoff && !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(nap);
+            waited += nap;
+        }
+        backoff = (backoff * 2).min(BACKOFF_MAX);
+    }
+    Ok(None)
 }
 
 /// Reconnect with capped exponential backoff: sleep, re-run the handshake, and
@@ -1702,6 +1768,149 @@ mod tests {
         sock.flush().unwrap();
     }
 
+    /// A pool on localhost for the tests of the first connection. `on_connect` gets
+    /// every connection with its number (1 = the first). To drop the socket is to
+    /// hang up. Returns the address, and how many connections there have been. The
+    /// thread only waits for connections, and ends with the test run.
+    fn fake_pool<F>(mut on_connect: F) -> (String, Arc<AtomicU64>)
+    where
+        F: FnMut(u64, TcpStream) + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().unwrap().to_string();
+        let seen = Arc::new(AtomicU64::new(0));
+        let count = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for sock in listener.incoming().flatten() {
+                on_connect(count.fetch_add(1, Ordering::Relaxed) + 1, sock);
+            }
+        });
+        (addr, seen)
+    }
+
+    /// The pool restarts just as the miner starts, and closes the first connection
+    /// before it has let the miner in. Up to v0.2.4 that was the end of the miner.
+    #[test]
+    fn first_connection_is_tried_again_after_a_hang_up() {
+        let mut held = Vec::new();
+        let (addr, seen) = fake_pool(move |n, mut sock| {
+            if n > 1 {
+                serve_handshake(&mut sock);
+                held.push(sock);
+            } // else: hang up without an answer
+        });
+        let endpoints = [addr.clone()];
+        let client = StratumClient::connect_failover(
+            &endpoints,
+            "csd1testworker",
+            None,
+            &AtomicBool::new(false),
+        )
+        .expect("a hang-up is not the end")
+        .expect("nobody stopped it");
+        assert_eq!(client.endpoint(), addr);
+        assert_eq!(client.extranonce1_hex(), "abcd1234");
+        assert_eq!(seen.load(Ordering::Relaxed), 2);
+    }
+
+    /// The first connection goes on to the backup when the primary does not let the
+    /// miner in, and the reader goes on from there: when the backup closes later, it
+    /// dials the backup again, not the primary.
+    #[test]
+    fn first_connection_moves_on_to_the_backup() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let end_the_test = Arc::clone(&stop);
+        let (primary, primary_seen) = fake_pool(move |n, _hang_up| {
+            // Only reached by a miner that does not move on.
+            end_the_test.store(n > 2, Ordering::Relaxed);
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut held = Vec::new();
+        let (backup, _) = fake_pool(move |n, mut sock| {
+            serve_handshake(&mut sock);
+            if n > 1 {
+                held.push(sock);
+                let _ = tx.send(());
+            } // else: let the miner in, then hang up
+        });
+        let endpoints = [primary, backup.clone()];
+        let client = StratumClient::connect_failover(&endpoints, "csd1testworker", None, &stop)
+            .expect("there is a backup")
+            .expect("it never tried the backup");
+        assert_eq!(client.endpoint(), backup);
+        assert_eq!(client.health_snapshot().endpoint, backup);
+        rx.recv_timeout(Duration::from_secs(30))
+            .expect("the reader must come back to the backup");
+        assert_eq!(primary_seen.load(Ordering::Relaxed), 1);
+    }
+
+    /// A "no" is an answer: a payout address that the pool does not take is just as
+    /// wrong the next time. The miner must end and say why, not try for ever.
+    #[test]
+    fn first_connection_ends_when_the_pool_says_no() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let end_the_test = Arc::clone(&stop);
+        let (addr, seen) = fake_pool(move |n, mut sock| {
+            let mut br = BufReader::new(sock.try_clone().unwrap());
+            let mut req = String::new();
+            br.read_line(&mut req).unwrap(); // subscribe
+            br.read_line(&mut req).unwrap(); // authorize
+
+            // Word for word what the pool answers to an address it cannot read.
+            sock.write_all(
+                b"{\"id\":1,\"result\":[[],\"abcd1234\",4],\"error\":null}\n\
+                  {\"id\":2,\"result\":false,\"error\":[24,\"Invalid worker address\",null]}\n",
+            )
+            .unwrap();
+            // Only reached by a miner that does not take no for an answer.
+            end_the_test.store(n > 1, Ordering::Relaxed);
+        });
+        match StratumClient::connect_failover(&[addr], "not-an-address", None, &stop) {
+            Ok(_) => panic!("the pool said no, and the miner went on"),
+            Err(e) => assert!(
+                e.to_string().contains("Invalid worker address"),
+                "no reason given: {e}"
+            ),
+        }
+        assert_eq!(seen.load(Ordering::Relaxed), 1);
+    }
+
+    /// Ctrl-C, or a stop of the Windows service, ends the wait for the pool at once.
+    /// And the tries come 1, 2, 4 ... seconds apart, like later ones: no hammering.
+    #[test]
+    fn first_connection_stops_waiting_when_it_is_told_to() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let tries = Arc::new(Mutex::new(Vec::new()));
+        let (set, log) = (Arc::clone(&stop), Arc::clone(&tries));
+        let (addr, seen) = fake_pool(move |n, _hang_up| {
+            log.lock().unwrap().push(Instant::now());
+            if n == 3 {
+                let set = Arc::clone(&set);
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(500)); // well into the wait of 4 s
+                    set.store(true, Ordering::Relaxed);
+                });
+            }
+        });
+        let endpoints = [addr];
+        let result = StratumClient::connect_failover(&endpoints, "csd1testworker", None, &stop);
+        let ended = Instant::now();
+        assert!(matches!(result, Ok(None)), "a stop is not an error");
+        let t = tries.lock().unwrap().clone();
+        assert_eq!(t.len(), 3);
+        assert!(t[1] - t[0] >= Duration::from_millis(900), "{t:?}");
+        assert!(t[2] - t[1] >= Duration::from_millis(1900), "{t:?}");
+        assert!(
+            ended - t[2] < Duration::from_secs(3),
+            "it waited to the end"
+        );
+
+        // Stopped before it began: it does not dial at all.
+        let result = StratumClient::connect_failover(&endpoints, "csd1testworker", None, &stop);
+        assert!(matches!(result, Ok(None)));
+        assert_eq!(seen.load(Ordering::Relaxed), 3);
+    }
+
     /// Failover: when the PRIMARY pool dies after the handshake, the reader must
     /// rotate to the BACKUP via `EndpointList::advance` and re-handshake there.
     ///
@@ -1783,8 +1992,10 @@ mod tests {
             &[addr_a.clone(), addr_b.clone()],
             "csd1testworker",
             None,
+            &AtomicBool::new(false),
         )
-        .expect("connect to primary A ok");
+        .expect("connect to primary A ok")
+        .expect("nobody stopped it");
 
         // The reader should rotate from the dead A to B and handshake there.
         // Bounded wait for B to report it received a subscribe. The path is:
@@ -1914,8 +2125,10 @@ mod tests {
             &[addr_a.clone(), addr_b.clone()],
             "csd1testworker",
             None,
+            &AtomicBool::new(false),
         )
-        .expect("connect to primary A ok");
+        .expect("connect to primary A ok")
+        .expect("nobody stopped it");
 
         // The healthy session is on A. Fire a FAILOVER via the watchdog handle.
         client.watchdog_handle().request_failover();
