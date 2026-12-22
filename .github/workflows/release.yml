@@ -103,6 +103,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The .bat tests need a real cmd.exe. The `test` job runs on Linux and skips them,
+      # so a skipped test counts as a failure here.
+      - name: Run the Windows script tests
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          fail=0
+          for t in tests/*_bat.sh tests/mineauto_preverify_fallback.sh; do
+            echo "::group::$t"
+            bash "$t" 2>&1 | tee "$RUNNER_TEMP/test.txt" || { echo "::error::Windows script test FAILED: $t"; fail=1; }
+            if grep -q '\[SKIP\]' "$RUNNER_TEMP/test.txt"; then echo "::error::Windows script test SKIPPED: $t"; fail=1; fi
+            echo "::endgroup::"
+          done
+          [ "$fail" -eq 0 ]
+
       - name: Install Rust (stable)
         run: rustup toolchain install stable --profile minimal --no-self-update
 
