@@ -62,10 +62,12 @@ if "%CSD_DASH_UPDATE%"=="1" goto selfupdate
 REM Hand off to the PowerShell render: extract the PS section (every line after
 REM the marker) to a temp script and run it. A temp render script in %TEMP% is
 REM harmless -- it never touches the miner, its config, or the share path.
+REM With "<", because findstr and more cannot open a path with a letter that the code page
+REM does not have.
 set "PSL="
-for /f "delims=:" %%a in ('findstr /n /b /c:"REM PS_SECTION_BELOW" "%CSD_DASH_SELF%"') do if not defined PSL set "PSL=%%a"
+for /f "delims=:" %%a in ('findstr /n /b /c:"REM PS_SECTION_BELOW" ^< "%CSD_DASH_SELF%"') do if not defined PSL set "PSL=%%a"
 set "PSF=%TEMP%\csd-dash-%RANDOM%%RANDOM%.ps1"
-more +%PSL% "%CSD_DASH_SELF%" > "%PSF%"
+more +%PSL% < "%CSD_DASH_SELF%" > "%PSF%"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PSF%"
 set "RC=%ERRORLEVEL%"
 del "%PSF%" >nul 2>&1
@@ -73,8 +75,9 @@ endlocal & exit /b %RC%
 
 :selfupdate
 set "CSD_DL=https://github.com/dangraagu/CSD-Mining-pool-public/releases/latest/download"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $name='csd-dashboard.bat'; $dl=$env:CSD_DL; $self=$env:CSD_DASH_SELF; try { $sums=(Invoke-WebRequest -UseBasicParsing -Uri \"$dl/SHA256SUMS\" -TimeoutSec 15).Content; $want=($sums -split \"`n\" | Where-Object { $_ -match ('(?i)\s\*?'+[regex]::Escape($name)+'\s*$') } | ForEach-Object { ($_ -split '\s+')[0] } | Select-Object -First 1); if(-not $want){ Write-Error 'not in SHA256SUMS; refusing'; exit 1 }; $tmp=\"$self.new\"; Invoke-WebRequest -UseBasicParsing -Uri \"$dl/$name\" -OutFile $tmp -TimeoutSec 30; $got=(Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash; if($got -ne $want){ Remove-Item $tmp -Force; Write-Error 'checksum mismatch; kept current'; exit 1 }; Copy-Item -LiteralPath $self -Destination \"$self.bak\" -Force; Move-Item -LiteralPath $tmp -Destination $self -Force; Write-Host \"updated $name (prior at $name.bak)\" } catch { Write-Error $_; exit 1 }"
-endlocal & exit /b %ERRORLEVEL%
+REM .Content is bytes here, not text: that is how GitHub serves a release asset.
+REM "exit /b" stands on the same line, because this file is another one after an update.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $name='csd-dashboard.bat'; $dl=$env:CSD_DL; $self=$env:CSD_DASH_SELF; try { $sums=(Invoke-WebRequest -UseBasicParsing -Uri \"$dl/SHA256SUMS\" -TimeoutSec 15).Content; if ($sums -is [byte[]]) { $sums=[Text.Encoding]::ASCII.GetString($sums) }; $want=($sums -split \"`n\" | Where-Object { $_ -match ('(?i)\s\*?'+[regex]::Escape($name)+'\s*$') } | ForEach-Object { ($_ -split '\s+')[0] } | Select-Object -First 1); if(-not $want){ Write-Error 'not in SHA256SUMS; refusing'; exit 1 }; $tmp=\"$self.new\"; Invoke-WebRequest -UseBasicParsing -Uri \"$dl/$name\" -OutFile $tmp -TimeoutSec 30; $got=(Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash; if($got -ne $want){ Remove-Item $tmp -Force; Write-Error 'checksum mismatch; kept current'; exit 1 }; Copy-Item -LiteralPath $self -Destination \"$self.bak\" -Force; Move-Item -LiteralPath $tmp -Destination $self -Force; Write-Host \"updated $name (prior at $name.bak)\" } catch { Write-Error $_; exit 1 }" && exit /b 0 || exit /b 1
 
 REM PS_SECTION_BELOW
 $url     = $env:CSD_DASH_URL
