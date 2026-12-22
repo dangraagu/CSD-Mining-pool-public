@@ -49,7 +49,7 @@ echo  miner exe    : %BIN%
 echo  needs admin  : yes  (this window will request elevation)
 echo(
 
-REM ── TEST HOOK: CSD_SVC_DRYRUN=1 echoes the command it WOULD run (plus the
+REM -- TEST HOOK: CSD_SVC_DRYRUN=1 echoes the command it WOULD run (plus the
 REM    admin-guard decision) to %TEMP%\csd-svc-dryrun.txt, then exits WITHOUT
 REM    elevating, calling sc, or removing anything. ZERO effect on a normal run.
 if "%CSD_SVC_DRYRUN%"=="1" goto :dryrun

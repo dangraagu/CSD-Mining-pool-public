@@ -9,3 +9,8 @@ deploy/systemd/*.env*  text eol=lf
 # CUSTOM_API_PORT=3380\r (breaks the h-stats scrape -> no hashrate). Pin LF.
 *.conf                 text eol=lf
 *      text=auto
+# cmd.exe needs CRLF: with LF alone it does not find every label. People get the bytes
+# that git stores (the installer fetches the .bat files raw from main, and the release is
+# built on Linux). So they are STORED with CRLF, and git must leave them alone.
+# "eol=crlf" would store LF. This line has to stand below "* text=auto".
+*.bat                  -text

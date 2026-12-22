@@ -74,7 +74,7 @@ REM     prompts once, in the elevated window, only if it is still missing) ---
 set "ADDR="
 if exist "%CFG%" set /p ADDR=<"%CFG%"
 
-REM ── TEST HOOK: CSD_SVC_DRYRUN=1 resolves everything and ECHOES the command it
+REM -- TEST HOOK: CSD_SVC_DRYRUN=1 resolves everything and ECHOES the command it
 REM    WOULD run (plus the admin-guard decision) to %TEMP%\csd-svc-dryrun.txt, then
 REM    exits WITHOUT elevating, calling sc, or launching anything. ZERO effect on a
 REM    normal double-click run (the var is unset there). Used by

@@ -1,5 +1,5 @@
 @echo off
-rem hiveos-sandbox-test.bat — double-click wrapper for hiveos-sandbox-test.sh.
+rem hiveos-sandbox-test.bat - double-click wrapper for hiveos-sandbox-test.sh.
 rem Runs a Linux csd-pool-miner binary inside the csd-hiveos-sandbox WSL
 rem distro (Ubuntu 18.04 / glibc 2.27 = stock-HiveOS floor) and prints
 rem PASS/FAIL per check. Pre-tag gate for every Linux fleet release.
