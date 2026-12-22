@@ -45,6 +45,8 @@ ORIG_ARGS=("$@")
 #                   "0,2" to skip card 1 (default: all cards)
 #     CSD_ON_CRASH  path to a script run once when the
 #                   restart cap is hit (driver reset, etc.)
+#     CSD_RELAY     1 = also run the bundled relay (default: off,
+#                   and a relay that is still running is stopped)
 # ============================================================
 
 REPO="dangraagu/CSD-Mining-pool-public"
@@ -97,6 +99,9 @@ MAX_RESTARTS="${MAX_RESTARTS:-5}"
 mkdir -p "$DATA_DIR" "$CFG_DIR"
 
 # ── SP2: csd-relay-node paths ─────────────────────────────────────────────────
+# OFF BY DEFAULT (see relay_enabled below): everything here is used only with
+# CSD_RELAY=1.
+#
 # The relay binary lives alongside the miner binary in DATA_DIR; it is downloaded
 # as a standalone release asset (or extracted from the HiveOS tarball). The relay
 # runs resource-capped (nice/ionice) so it never starves the GPU miner.
@@ -296,7 +301,58 @@ download_verify_swap() {
   mv "$staged" "$BIN"   # atomic swap onto the live path, only after verify
 }
 
-# ── SP2: standalone relay auto-install ────────────────────────────────────────
+# ── The relay is OFF by default, and a running one is stopped ─────────────────
+# Mining does not need the relay. Left running, it keeps asking an explorer address
+# that now answers with a web page instead of chain data: up to about 3 GB of
+# downloads a day. So it runs only when the owner of the machine asks for it.
+# (hiveos/h-run.sh has the same three functions; keep them alike.)
+#
+# CSD_RELAY=1 turns it on. CSD_NO_RELAY=1, the older switch, always wins.
+relay_enabled() {
+  [ "${CSD_RELAY:-0}" = "1" ] && [ "${CSD_NO_RELAY:-0}" != "1" ]
+}
+
+# PIDs of every running relay, by EXACT process name: `pkill -f` would also hit
+# a log viewer or an editor that only mentions the name. Reads /proc itself, so it
+# works without pgrep and can leave out zombies, which stay behind in a container
+# without an init process.
+relay_pids() {
+  local f pid name state
+  for f in /proc/[0-9]*/stat; do
+    { read -r pid name state _ < "$f"; } 2>/dev/null || continue
+    if [ "$name" = "($RELAY_BIN_NAME)" ] && [ "$state" != "Z" ]; then
+      printf '%s\n' "$pid"
+    fi
+  done
+}
+
+# Stop every running relay, also one that an earlier version or another start
+# left behind. TERM first, KILL after 5 seconds. Says nothing when there is
+# nothing to stop, never fails, and never takes more than about 6 seconds, so it
+# can neither block nor abort mining.
+stop_relay() {
+  local pids left end
+  pids="$(relay_pids | tr '\n' ' ')"
+  [ -n "$pids" ] || return 0
+  # shellcheck disable=SC2086  # one argument per PID
+  kill $pids 2>/dev/null || true
+  end=$((SECONDS + 5))
+  while [ -n "$(relay_pids)" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.2 2>/dev/null || sleep 1; done
+  left="$(relay_pids | tr '\n' ' ')"
+  if [ -n "$left" ]; then
+    # shellcheck disable=SC2086
+    kill -9 $left 2>/dev/null || true
+    sleep 0.5 2>/dev/null || sleep 1
+    left="$(relay_pids | tr '\n' ' ')"
+  fi
+  if [ -n "$left" ]; then
+    echo "[$(date '+%H:%M:%S')] relay: could not stop $RELAY_BIN_NAME (PID ${left% }), it may belong to another user, or a service starts it again. Mining goes on. To stop it: sudo pkill -x $RELAY_BIN_NAME"
+  else
+    echo "[$(date '+%H:%M:%S')] relay: stopped a running $RELAY_BIN_NAME (PID ${pids% }). Mining does not need it."
+  fi
+}
+
+# ── SP2: standalone relay auto-install (only with CSD_RELAY=1) ────────────────
 # Make sure a TRUSTED csd-relay-node binary is present in $DATA_DIR so this
 # standalone Linux rig contributes a relay (HiveOS rigs already get it bundled).
 # This is purely a BONUS to the network: it MUST NEVER block, delay, or abort the
@@ -312,8 +368,8 @@ download_verify_swap() {
 #      relay's `verify-file` OR the OS sha256sum — NEVER let the just-downloaded
 #      binary verify itself. No published digest, or a digest but no trusted
 #      verifier, or a mismatch ⇒ discard the download and do NOT place/exec it.
-#   3. OPT-OUT      — CSD_NO_RELAY=1 skips the whole thing (download AND, via
-#      start_relay's guard, the start) with a clear message.
+#   3. OPT-IN       — without CSD_RELAY=1 (or with CSD_NO_RELAY=1) the whole thing
+#      is skipped: no download here and, via start_relay's guard, no start.
 #
 # HAZARD-2 mitigation: the relay fetch is bounded with `curl --max-time` (passed
 # as the optional 3rd arg to the shared download()) so a hung CDN cannot stall
@@ -322,11 +378,8 @@ download_verify_swap() {
 RELAY_DL_MAX_TIME="${RELAY_DL_MAX_TIME:-60}"   # seconds; bound the relay fetch (HAZARD-2)
 
 ensure_relay() {
-  # Rule 3: explicit opt-out — no download, no install.
-  if [ "${CSD_NO_RELAY:-0}" = "1" ]; then
-    echo "[$(date '+%H:%M:%S')] relay: relay helper disabled (CSD_NO_RELAY=1) — mining only, all good."
-    return 0
-  fi
+  # Rule 3: off — no download, no install (start_relay tells the operator).
+  relay_enabled || return 0
   # Idempotent: a usable relay is already on disk — nothing to do (no re-download).
   if [ -x "$RELAY_BIN" ]; then
     return 0
@@ -385,17 +438,16 @@ ensure_relay() {
   return 0
 }
 
-# ── SP2: start the relay-node (factored out of start_miners so it is sourceable
-# and so the opt-out lives in ONE place). Resource-capped (nice/ionice) so it
-# never starves the GPU miner; launched once (serves the whole node). Honours
-# CSD_NO_RELAY=1 as its FIRST branch so opt-out skips the start even if a binary
-# is already on disk (e.g. a HiveOS-bundled relay). PRESERVES the existing final
-# else (calm "relay helper not running" — optional) mines-on behaviour.
-# Best-effort: any issue here must never disturb mining.
+# ── SP2: start the relay-node (factored out of start_miners so it is sourceable).
+# Resource-capped (nice/ionice) so it never starves the GPU miner; launched once
+# (serves the whole node). OFF is its FIRST branch: then nothing is started, even
+# if a binary is already on disk.
+# PRESERVES the existing final else (calm "relay helper not running" — optional)
+# mines-on behaviour. Best-effort: any issue here must never disturb mining.
 start_relay() {
-  # Rule 3: opt-out wins over everything — never start, even if a binary exists.
-  if [ "${CSD_NO_RELAY:-0}" = "1" ]; then
-    echo "[$(date '+%H:%M:%S')] relay: relay helper disabled (CSD_NO_RELAY=1) — mining only, all good."
+  # Rule 3: off wins over everything — never start, even if a binary exists.
+  if ! relay_enabled; then
+    echo "[$(date '+%H:%M:%S')] relay: off. Mining does not need it. (CSD_RELAY=1 turns it on, CSD_NO_RELAY=1 always keeps it off.)"
     RELAY_PID=0
     return 0
   fi
@@ -432,7 +484,7 @@ start_relay() {
       --p2p-listen /ip4/0.0.0.0/tcp/18644 \
       >> "$RELAY_LOG" 2>&1 &
     RELAY_PID="$!"
-    echo "[$(date '+%H:%M:%S')] relay: relay helper running (PID $RELAY_PID) — thanks for helping pool propagation. (log: $RELAY_LOG)"
+    echo "[$(date '+%H:%M:%S')] relay: relay helper running (PID $RELAY_PID) because CSD_RELAY=1. Mining does not need it, and it can download several GB a day. (log: $RELAY_LOG)"
   else
     echo "[$(date '+%H:%M:%S')] relay: relay helper not running (optional — boosts pool propagation; your mining is unaffected). It auto-installs next run; set CSD_NO_RELAY=1 to skip."
     RELAY_PID=0
@@ -674,6 +726,10 @@ if [ "${CSD_SOURCE_ONLY:-0}" = "1" ]; then
   { return 0 2>/dev/null; exit 0; }
 fi
 
+# Before everything else, so a relay that an earlier version left running also goes
+# when something further down fails (no address, no network).
+relay_enabled || stop_relay
+
 # --- payout address (reuse the saved one, else prompt) ---------------------
 ADDR=""
 if [ -f "$CFG" ]; then
@@ -758,18 +814,17 @@ start_miners() {
   PIDS=()
   local i LOGDIR gpu_arg=()
 
-  # ── SP2: standalone relay auto-install + launch (BEST-EFFORT) ──────────────
+  # ── SP2: the bundled relay (BEST-EFFORT) ───────────────────────────────────
+  # OFF by default: ensure_relay does nothing, and start_relay only says so.
+  # With CSD_RELAY=1:
   # 1. ensure_relay: download+SHA-verify+place a TRUSTED csd-relay-node if one is
   #    not already on disk. `|| true` so a failed/blocked install can NEVER abort
   #    the (set -e) miner launch below — mining is revenue, the relay is a bonus.
   # 2. start_relay: launch it resource-capped (nice/ionice), once, BEFORE the GPU
-  #    loop. Honours CSD_NO_RELAY=1 (skips install AND start) and the
-  #    already-running guard; preserves the calm "relay helper not running"
-  #    (optional) mines-on behaviour. The relay launch is backgrounded (&) so the GPU miners
-  #    start without ever waiting on the relay network call (HAZARD-2).
-  if [ "${CSD_NO_RELAY:-0}" = "1" ]; then
-    echo "[$(date '+%H:%M:%S')] relay: relay helper disabled (CSD_NO_RELAY=1) — mining only, all good."
-  fi
+  #    loop. Honours the already-running guard; preserves the calm "relay helper
+  #    not running" (optional) mines-on behaviour. The relay launch is backgrounded
+  #    (&) so the GPU miners start without ever waiting on the relay network call
+  #    (HAZARD-2).
   ensure_relay || true
   start_relay || true
   # ── end SP2 relay block ────────────────────────────────────────────────────

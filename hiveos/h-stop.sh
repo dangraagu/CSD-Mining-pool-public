@@ -5,7 +5,7 @@
 # only the FOREGROUND process the screen exec'd — our csd-gpu-miner. But h-run.sh
 # launches two helpers in the BACKGROUND with `&` *before* the exec, so they get
 # reparented to init and SURVIVE the screen quit:
-#   - csd-relay-node            the SP2 canonical-anchor relay (holds :18644/:18645)
+#   - csd-relay-node            the SP2 canonical-anchor relay (holds :18644/:18645); only with CSD_RELAY=1
 #   - the auto-update sidecar   (bash -c hive_update_sidecar csd-hive-update-sidecar)
 #
 # HiveOS delegates cleanup of such children to THIS script (it runs h-stop.sh on

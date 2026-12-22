@@ -415,8 +415,9 @@ for newseed in \
 done
 
 # ── 21. ensure_relay(): standalone relay auto-install (HERMETIC) ──────────────
-# The standalone Linux launcher must now AUTO-DOWNLOAD + SHA-verify + start the
-# relay binary (csd-relay-node), not just print "not found". These tests source
+# The relay is OFF by default (tests/relay_off_default.sh). With CSD_RELAY=1, which
+# every case below sets, the standalone Linux launcher must AUTO-DOWNLOAD +
+# SHA-verify + start the relay binary (csd-relay-node). These tests source
 # mine-auto.sh with CSD_SOURCE_ONLY=1 (so the prompt/GPU-probe/mining-loop don't
 # run), then drive the new idempotent `ensure_relay` function against a LOCAL
 # fake "release" dir. The single `download()` override controls BOTH the relay
@@ -430,7 +431,8 @@ done
 #      MINER stub that drops a marker; the marker MUST exist in every case
 #      (proves the miner launch was reached even when the relay path fails).
 #   2. FAIL-CLOSED: never chmod+exec an unverified / SHA-mismatched relay binary.
-#   3. OPT-OUT: CSD_NO_RELAY=1 skips download AND start with a clear message.
+#   3. OPT-OUT: CSD_NO_RELAY=1 skips download AND start with a clear message,
+#      also when CSD_RELAY=1 is set.
 echo
 echo "-- ensure_relay(): standalone relay auto-install (hermetic) --"
 
@@ -521,7 +523,7 @@ run_relay_case() {
     chmod +x "$work/csd-relay-node"
   fi
 
-  CSD_SOURCE_ONLY=1 \
+  CSD_SOURCE_ONLY=1 CSD_RELAY=1 \
   CASE_DIR="$work" CASE_MODE="$mode" \
   RELAY_PAYLOAD="$ER_RELAY_PAYLOAD" BIN_STUB="$ER_BIN_STUB" \
   CSD_TEST_RELAY_RAN="$work/relay-started.log" \

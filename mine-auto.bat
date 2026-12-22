@@ -41,6 +41,9 @@ REM     CSD_GPU_IDS   comma list of GPU ids to mine, e.g
 REM                   "0,2" to skip card 1 (default: all cards)
 REM     CSD_ON_CRASH  path to a .bat run once when the
 REM                   restart cap is hit (driver reset, etc.)
+REM     CSD_RELAY     1 = also run csd-relay-node.exe, if you have put one in
+REM                   the miner's folder: no release contains one (default:
+REM                   off, and a relay that is still running is stopped)
 REM ============================================================
 
 set "REPO=dangraagu/CSD-Mining-pool-public"
@@ -63,7 +66,7 @@ if not defined LIVE_SEC set "LIVE_SEC=30"
 if not defined MAX_RESTARTS set "MAX_RESTARTS=5"
 if not exist "%DIR%" mkdir "%DIR%"
 
-REM ── Launcher self-update (v0.1.11): this .bat can refresh ITSELF so a launcher-
+REM -- Launcher self-update (v0.1.11): this .bat can refresh ITSELF so a launcher-
 REM    side fix reaches the rig, not just the miner binary. SELF_NAME is the
 REM    release-asset basename + the SHA256SUMS key; SELF_NEW is the verified
 REM    staging copy written mid-run by :update_launcher_self. SELF_SHA persists the
@@ -80,10 +83,12 @@ REM swap (locked file, AV, disk full) can never re-fire forever: after this many
 REM attempts the helper parks SELF_NEW as .fail and mines on the OLD launcher.
 set "SELF_MAX_PROMOTE=5"
 
-REM ── SP2: csd-relay-node paths ────────────────────────────────────────────────
-REM The relay binary is downloaded as a standalone release asset alongside the
-REM miner. On Windows it is started with  start /LOW /B  (lowest priority,
-REM background/detached) so it NEVER starves the GPU miner.
+REM -- SP2: csd-relay-node paths ------------------------------------------------
+REM OFF BY DEFAULT: everything here is used only with CSD_RELAY=1.
+REM No release contains a relay for Windows, and this script does not download one:
+REM it only runs a csd-relay-node.exe that the owner has put in %DIR%. It is started
+REM with  start /LOW /B  (lowest priority, background/detached) so it NEVER starves
+REM the GPU miner.
 REM
 REM SP2 relay-node launch args (REAL flags confirmed against binary):
 REM   --rpc           127.0.0.1:18645        local RPC port (confirmed real flag)
@@ -114,7 +119,17 @@ set "RELAY_LOG=%DIR%\relay.log"
 REM Required by the `node` subcommand (binary rejects its absence). The relay is a
 REM follower and never mines, so an empty fanout list is correct.
 set "RELAY_PUSH_PEERS=%RELAY_DATADIR%\push-peers.txt"
-REM ── end SP2 constants ────────────────────────────────────────────────────────
+
+REM -- Relay: off by default, and a running one is stopped ----------------------
+REM Mining does not need the relay. Left running, it keeps asking an explorer address
+REM that now answers with a web page instead of chain data: up to about 3 GB of
+REM downloads a day. So it runs only when the owner of the machine asks for it:
+REM CSD_RELAY=1 turns it on, and CSD_NO_RELAY=1 always wins. We stop it here, before
+REM everything else, so an old one also goes when something further down fails.
+set "RELAY_ON="
+if "!CSD_RELAY!"=="1" if not "!CSD_NO_RELAY!"=="1" set "RELAY_ON=1"
+if not defined RELAY_ON taskkill /IM "%RELAY_EXE%" /F >nul 2>&1 && echo [%time%] relay: stopped a running %RELAY_EXE%. Mining does not need it.
+REM -- end SP2 constants --------------------------------------------------------
 
 echo(
 echo  === CSD Pool Miner - auto-update (build: %VARIANT%) ===
@@ -167,32 +182,32 @@ set "BACKOFF=0"
 set "HOOK_FIRED=0"
 set "ELAPSED=0"
 
-REM ── NO-BRICK launcher promote (startup trampoline) ───────────────────────────
-REM If a PRIOR run staged a verified new launcher at %SELF_NEW%, promote it now —
+REM -- NO-BRICK launcher promote (startup trampoline) ---------------------------
+REM If a PRIOR run staged a verified new launcher at %SELF_NEW%, promote it now -
 REM BEFORE any miner/relay is spawned, so nothing can be bricked. We must NOT move
 REM over our own running file in-process (cmd.exe reads the .bat by byte offset; a
-REM mid-run replace DERAILS the running loop — verified empirically). Instead we
-REM WRITE A SEPARATE HELPER .cmd (simple, robust quoting — no fragile inline
+REM mid-run replace DERAILS the running loop - verified empirically). Instead we
+REM WRITE A SEPARATE HELPER .cmd (simple, robust quoting - no fragile inline
 REM nesting), launch it detached, and exit. The helper:
 REM   1. waits for THIS process (passed PID) to fully exit,
 REM   2. backs up the current launcher to %~f0.bak,
 REM   3. moves the staged file onto %~f0 with a BOUNDED retry loop,
 REM   4. relaunches the launcher with the original args, then deletes itself.
-REM Because we exit FIRST, our file is replaced only after we are gone — this can
+REM Because we exit FIRST, our file is replaced only after we are gone - this can
 REM never corrupt an in-flight run.
 REM
 REM NO-BRICK RE-VERIFY (the brick this fixes): a previous cut promoted %SELF_NEW%
 REM with ONLY a "size != 0" guard. But %SELF_NEW% was staged via a CROSS-VOLUME
-REM copy (it lived under %LOCALAPPDATA% while %~f0 is wherever the user clicked —
+REM copy (it lived under %LOCALAPPDATA% while %~f0 is wherever the user clicked -
 REM often a different drive), so an interrupted copy could leave a TRUNCATED but
 REM NON-zero file that passed the size guard and got promoted onto the live
-REM launcher → a severed .bat that dies with `. was unexpected at this time` and
+REM launcher -- a severed .bat that dies with `. was unexpected at this time` and
 REM cannot mine or self-heal. TWO fixes: (1) :update_launcher_self now stages
 REM BESIDE %~f0 (same volume = atomic rename, never a partial file), and (2) here
 REM we RE-VERIFY %SELF_NEW%'s SHA-256 against the digest persisted at stage time
 REM (%SELF_SHA%) BEFORE handing it to the promote helper. Any mismatch / missing
-REM digest / hash failure → DISCARD the staged file (+ its .sha) and fall through
-REM to a normal startup on the GOOD live launcher (FAIL-CLOSED — never a brick).
+REM digest / hash failure -- DISCARD the staged file (+ its .sha) and fall through
+REM to a normal startup on the GOOD live launcher (FAIL-CLOSED - never a brick).
 if exist "%SELF_NEW%" (
   for %%S in ("%SELF_NEW%") do set "SELF_NEW_SZ=%%~zS"
   if "!SELF_NEW_SZ!"=="0" (
@@ -226,7 +241,7 @@ if exist "%SELF_NEW%" (
       REM Build the helper line-by-line with SIMPLE quoting. We deliberately use a
       REM GOTO-based bounded retry (NOT a for/!flag! loop): a generated .cmd would
       REM need escaped delayed-expansion bangs, which are brittle and silently
-      REM collapsed (an empirically-confirmed footgun) — exactly the kind of escape
+      REM collapsed (an empirically-confirmed footgun) - exactly the kind of escape
       REM bug that bricks. The label form needs NO delayed expansion: %%TRIES%% is
       REM written literally and re-read fresh on each :promote_retry pass. The helper
       REM waits a few seconds (so our `exit /b 0` below lands first and our handle on
@@ -439,12 +454,12 @@ call :start_miners
 echo [%time%] now mining !INSTALLED! (build: %VARIANT%).
 REM Best-effort: also refresh THIS launcher (stage a verified copy for the next
 REM start). Runs AFTER mining is back up so it can never delay the restart; it is
-REM fail-closed + no-brick (stages only — the actual promote happens via the safe
+REM fail-closed + no-brick (stages only - the actual promote happens via the safe
 REM startup trampoline on the next run, never mid-loop).
 call :update_launcher_self
 goto :eof
 
-REM ── Launcher self-update: download THIS launcher, VERIFY it with a TRUSTED
+REM -- Launcher self-update: download THIS launcher, VERIFY it with a TRUSTED
 REM    verifier, and STAGE it at %SELF_NEW% for the no-brick startup trampoline to
 REM    promote on the next run. We never replace %~f0 here mid-loop (that derails
 REM    the running cmd). FAIL-CLOSED at every step: a download failure, a missing/
@@ -455,8 +470,8 @@ REM    are untouched. Mirrors mine-auto.sh update_launcher_self.
 REM 1. Download the candidate launcher to a temp (NEVER onto %~f0 / %SELF_NEW%
 REM    directly until verified). Use a scratch name, promote to %SELF_NEW% only
 REM    after verify so a half-download is never seen as "staged" by the trampoline.
-REM    CRITICAL (the brick fix): stage BESIDE %~f0 — i.e. on the SAME volume as the
-REM    live launcher — NOT under %DIR% (=%LOCALAPPDATA%). The installer puts this
+REM    CRITICAL (the brick fix): stage BESIDE %~f0 - i.e. on the SAME volume as the
+REM    live launcher - NOT under %DIR% (=%LOCALAPPDATA%). The installer puts this
 REM    .bat wherever the user clicked, often a DIFFERENT drive than %LOCALAPPDATA%;
 REM    a %DIR%->%SELF_NEW% move then crosses volumes and degrades to a non-atomic
 REM    copy+delete, so an interrupted copy can leave a TRUNCATED-but-non-zero
@@ -528,7 +543,7 @@ if /i "!SELF_CUR!"=="!SELF_WANT!" (
 
 REM 5. Promote the VERIFIED temp to the staged slot %SELF_NEW%. Because %SELF_DL%
 REM    and %SELF_NEW% now BOTH sit beside %~f0 (same volume), this is a true atomic
-REM    rename, NOT a cross-volume copy — %SELF_NEW% is therefore either absent or
+REM    rename, NOT a cross-volume copy - %SELF_NEW% is therefore either absent or
 REM    byte-complete, never truncated. We FIRST persist the wanted digest to
 REM    %SELF_SHA% so the startup trampoline can RE-VERIFY %SELF_NEW% before promoting
 REM    it (defence in depth: even if some future bug truncates the staged file, the
@@ -561,6 +576,7 @@ echo [%time%]   e.g.  mine-auto.bat nvidia   ^(or amd, or cpu^)
 goto :eof
 
 :start_miners
+REM The relay is off by default: then we only say so. With CSD_RELAY=1:
 REM SP2: launch csd-relay-node FIRST at lowest priority (/LOW), detached (/B).
 REM Resource cap: /LOW = Windows below-normal priority class (closest to nice 19).
 REM The relay has no GPU affinity API on Windows; it runs on whatever cores the
@@ -568,12 +584,14 @@ REM scheduler assigns, but /LOW ensures it never preempts the miner threads.
 REM
 REM Guard: if the relay is already running, tasklist will show it; skip re-launch.
 REM (Avoids double-launch on crash-restart of mine-auto.bat.)
-if exist "!RELAY_BIN!" (
+if not defined RELAY_ON (
+  echo [%time%] relay: off. Mining does not need it. ^(CSD_RELAY=1 turns it on.^)
+) else if exist "!RELAY_BIN!" (
   tasklist /FI "IMAGENAME eq %RELAY_EXE%" 2>nul | find /I "%RELAY_EXE%" >nul
   if not errorlevel 1 (
     echo [%time%] SP2: relay already running - skipping re-launch.
   ) else (
-    echo [%time%] SP2: launching csd-relay-node /LOW /B
+    echo [%time%] SP2: launching csd-relay-node /LOW /B because CSD_RELAY=1. Mining does not need it, and it can download several GB a day.
     if not exist "!RELAY_DATADIR!" mkdir "!RELAY_DATADIR!"
     if not exist "!RELAY_PUSH_PEERS!" type nul > "!RELAY_PUSH_PEERS!"
     REM Relay wallet, if absent, is generated with:
@@ -598,8 +616,7 @@ if exist "!RELAY_BIN!" (
     echo [%time%] SP2: csd-relay-node started ^(log: !RELAY_LOG!^)
   )
 ) else (
-  echo [%time%] SP2: !RELAY_BIN! not found - relay not started.
-  echo [%time%] SP2: Download csd-relay-node.exe into %DIR% to enable relay support.
+  echo [%time%] SP2: !RELAY_BIN! not found - relay not started. No release contains one for Windows.
 )
 REM Spawn one miner window per device index in DEVLIST.
 for %%i in (!DEVLIST!) do start "CSD miner GPU %%i (!INSTALLED!)" "%BIN%" --address !ADDR! --device %%i !GPU_ARG! --log-dir "%DIR%\gpu%%i-log"

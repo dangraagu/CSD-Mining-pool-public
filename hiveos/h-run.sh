@@ -37,10 +37,15 @@
 #       process is gone (slot stopped), so it never spins on a dead slot.
 # Both layers verify before swapping; neither EVER leaves the rig unable to mine.
 #
-# SP2 — csd-relay-node canonical-anchor relay
+# SP2 — csd-relay-node canonical-anchor relay (OFF BY DEFAULT)
 # ────────────────────────────────────────────────────────────────────────────────
-# Before exec-ing the miner this script launches csd-relay-node in the background
-# with strict resource caps so it NEVER starves the GPU miner:
+# Mining does not need the relay. This script does not start it, and it stops one
+# that is still running from an earlier version. To run it anyway, put CSD_RELAY=1
+# in h-manifest.conf (the flight sheet's variables do not reach this script);
+# CSD_NO_RELAY=1 always keeps it off.
+#
+# With CSD_RELAY=1, before exec-ing the miner this script launches csd-relay-node
+# in the background with strict resource caps so it NEVER starves the GPU miner:
 #
 #   nice -n 19     lowest user-space CPU scheduling priority
 #   ionice -c 3    idle I/O class — disk only when nothing else needs it
@@ -72,9 +77,10 @@
 # copies exported from the OLD h-run.sh, so a lone h-run swap can version-skew
 # the package-managed glue set; (2) the exec-rename hazard above makes
 # self-replacement risky with no supervisor to catch a bad script. The
-# documented glue-update channel stays "re-apply the flight sheet"; binary
-# features (e.g. the worker-name suffix + subscribe UA) reach HiveOS rigs via
-# the verified sidecar binary swap + slot relaunch.
+# documented way to get new glue is to install the package again (docs/HIVEOS.md,
+# "Getting the current start scripts": the same flight sheet once more is not
+# enough); binary features (e.g. the worker-name suffix + subscribe UA) reach
+# HiveOS rigs via the verified sidecar binary swap + slot relaunch.
 
 cd "$(dirname "$0")" || exit 1
 # shellcheck source=/dev/null
@@ -602,6 +608,59 @@ hive_update_sidecar() {
 }
 # ── end auto-update helpers ───────────────────────────────────────────────────
 
+# ── The relay is OFF by default, and a running one is stopped ─────────────────
+# Mining does not need the relay. Left running, it keeps asking an explorer address
+# that now answers with a web page instead of chain data: up to about 3 GB of
+# downloads a day. So it runs only when the owner of the rig asks for it.
+# (mine-auto.sh has the same three functions; keep them alike.)
+RELAY_BIN_NAME="csd-relay-node"
+
+# CSD_RELAY=1 turns it on. CSD_NO_RELAY=1 always wins.
+relay_enabled() {
+  [ "${CSD_RELAY:-0}" = "1" ] && [ "${CSD_NO_RELAY:-0}" != "1" ]
+}
+
+# PIDs of every running relay, by EXACT process name: `pkill -f` would also hit
+# a log viewer or an editor that only mentions the name. Reads /proc itself, so it
+# works without pgrep and can leave out zombies, which stay behind in a container
+# without an init process.
+relay_pids() {
+  local f pid name state
+  for f in /proc/[0-9]*/stat; do
+    { read -r pid name state _ < "$f"; } 2>/dev/null || continue
+    if [ "$name" = "($RELAY_BIN_NAME)" ] && [ "$state" != "Z" ]; then
+      printf '%s\n' "$pid"
+    fi
+  done
+}
+
+# Stop every running relay, also one that an earlier version or another start
+# left behind. TERM first, KILL after 5 seconds. Says nothing when there is
+# nothing to stop, never fails, and never takes more than about 6 seconds, so it
+# can neither block nor abort mining. Do NOT move it to the background: a copy of
+# this script that outlives the exec makes HiveOS refuse the next start.
+stop_relay() {
+  local pids left end
+  pids="$(relay_pids | tr '\n' ' ')"
+  [ -n "$pids" ] || return 0
+  # shellcheck disable=SC2086  # one argument per PID
+  kill $pids 2>/dev/null || true
+  end=$((SECONDS + 5))
+  while [ -n "$(relay_pids)" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.2 2>/dev/null || sleep 1; done
+  left="$(relay_pids | tr '\n' ' ')"
+  if [ -n "$left" ]; then
+    # shellcheck disable=SC2086
+    kill -9 $left 2>/dev/null || true
+    sleep 0.5 2>/dev/null || sleep 1
+    left="$(relay_pids | tr '\n' ' ')"
+  fi
+  if [ -n "$left" ]; then
+    echo "[h-run] relay: could not stop $RELAY_BIN_NAME (PID ${left% }), it may belong to another user, or a service starts it again. Mining goes on. To stop it: sudo pkill -x $RELAY_BIN_NAME"
+  else
+    echo "[h-run] relay: stopped a running $RELAY_BIN_NAME (PID ${pids% }). Mining does not need it."
+  fi
+}
+
 # Test hook: when CSD_SOURCE_ONLY=1, stop here so a test can `source` this script
 # to exercise the auto-update helpers (esp. ua_download_verify_swap's same-binary
 # guard) WITHOUT running the startup check, the sidecar, the relay launch, or the
@@ -609,6 +668,13 @@ hive_update_sidecar() {
 if [ "${CSD_SOURCE_ONLY:-0}" = "1" ]; then
   # shellcheck disable=SC2317
   { return 0 2>/dev/null; exit 0; }
+fi
+
+# Before anything that needs the network: a relay that an earlier version left
+# running is stopped even if GitHub cannot be reached.
+if ! relay_enabled; then
+  echo "[h-run] relay: off. Mining does not need it. (CSD_RELAY=1 in h-manifest.conf turns it on.)" | tee -a "$LOG"
+  stop_relay | tee -a "$LOG"
 fi
 
 # (a) Run the startup update check now (before relay + exec) so this launch
@@ -650,7 +716,7 @@ export UPDATE_BIN REPO CHECK_MIN MINER_PROC LOG EXTRA_FLAGS VARIANT_MARKER
 bash -c 'hive_update_sidecar' "$SIDE_MARKER" >> "$LOG" 2>&1 &
 echo "[h-run] auto-update sidecar started (PID=$!, marker=$SIDE_MARKER, poll every ${CHECK_MIN} min)." | tee -a "$LOG"
 
-# ── SP2: csd-relay-node — canonical-anchor relay ─────────────────────────────
+# ── SP2: csd-relay-node — canonical-anchor relay (only with CSD_RELAY=1) ──────
 # Must launch BEFORE exec (exec replaces this shell; once exec runs we cannot
 # background anything). The relay runs as an orphan owned by HiveOS init; it is
 # naturally killed and re-spawned when HiveOS restarts the miner slot.
@@ -676,7 +742,7 @@ echo "[h-run] auto-update sidecar started (PID=$!, marker=$SIDE_MARKER, poll eve
 # (csd-node `node` subcommand): `--peer-seeds` accepts the operator's libp2p
 # multiaddrs and `wallet new --out <path>` is correct.
 #
-RELAY_BIN="$(dirname "$0")/csd-relay-node"
+RELAY_BIN="$(dirname "$0")/$RELAY_BIN_NAME"
 RELAY_DATADIR="/var/lib/csd-relay"
 RELAY_WALLET="$RELAY_DATADIR/wallet.json"
 RELAY_BLACKLIST="$RELAY_DATADIR/blacklist.txt"
@@ -684,10 +750,12 @@ RELAY_LOG="/var/log/miner/csdpool/csd-relay-node.log"
 # Required by the `node` subcommand (binary rejects its absence). The relay is a
 # follower and never mines, so an empty fanout list is correct.
 RELAY_PUSH_PEERS="$RELAY_DATADIR/push-peers.txt"
-mkdir -p "$RELAY_DATADIR" "$(dirname "$RELAY_LOG")"
-[ -f "$RELAY_PUSH_PEERS" ] || : > "$RELAY_PUSH_PEERS"
 
-if [ -x "$RELAY_BIN" ]; then
+if ! relay_enabled; then
+  : # off: nothing to start, and a running one was stopped above
+elif [ -x "$RELAY_BIN" ]; then
+  mkdir -p "$RELAY_DATADIR" "$(dirname "$RELAY_LOG")"
+  [ -f "$RELAY_PUSH_PEERS" ] || : > "$RELAY_PUSH_PEERS"
   # Orphan cleanup: kill any leftover relay from a previous HiveOS slot restart
   # before we launch a fresh one (avoids port conflicts on :18645/:18644).
   pkill -f csd-relay-node 2>/dev/null || true
@@ -703,7 +771,7 @@ if [ -x "$RELAY_BIN" ]; then
     fi
   fi
 
-  echo "[h-run] SP2: launching csd-relay-node (nice 19 / ionice idle)" | tee -a "$LOG"
+  echo "[h-run] SP2: launching csd-relay-node (nice 19 / ionice idle) because CSD_RELAY=1. Mining does not need it, and it can download several GB a day." | tee -a "$LOG"
   CSD_RELAY_BLACKLIST_ADDR20="$RELAY_BLACKLIST" \
   CSD_BLACKLIST_URL="https://lisens.yamaduo.no/blacklist" \
   CSD_CANONICAL_TIP_URL="https://explorer.computesubstrate.org" \
