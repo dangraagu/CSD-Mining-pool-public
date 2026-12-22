@@ -392,8 +392,8 @@ pub struct StratumClient {
 /// so any server pushes the bridge sent immediately after the authorize reply
 /// — and which `BufReader` may have already pulled into its internal buffer —
 /// are preserved for the reader thread instead of being silently dropped with
-/// the buffer. `write_stream` is a separate clone of the same socket for the
-/// writer mutex.
+/// the buffer. `write_stream` is the socket itself, for the writer mutex; the
+/// reader has a clone of it.
 struct Handshake {
     reader: BufReader<TcpStream>,
     write_stream: TcpStream,
@@ -533,17 +533,16 @@ impl StratumClient {
         // A buffered reader over a cloned handle for the synchronous handshake
         // replies. We deliberately hand this same reader to the persistent
         // reader thread afterwards so no early server pushes that landed in its
-        // buffer are lost. `writer` is a second clone used for the writer mutex.
+        // buffer are lost.
         let mut reader = BufReader::new(
             stream
                 .try_clone()
                 .context("cloning stream for handshake reader")?,
         );
-        let mut writer = stream
-            .try_clone()
-            .context("cloning stream for handshake writer")?;
-        // `stream` itself is dropped at end of scope; the two clones above keep
-        // the OS socket alive (one for reading, one for writing).
+        // The writer is the socket itself and not a clone, because the watchdogs end a
+        // dead session by shutting it down. On Windows a clone made this soon after the
+        // connect can answer "not connected" (10057) to that for as long as it lives.
+        let mut writer = stream;
 
         // --- mining.subscribe ---
         let sub_req = subscribe_request(1, gpu_model);

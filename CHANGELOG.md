@@ -48,6 +48,19 @@
 - The log says that it waits, and why: `stratum: no connection to ... yet`.
 - It still ends, and now says why, when the pool does not accept the payout address.
 
+### Windows: the miner can get away from a pool that has gone silent
+
+- When the pool keeps the line open but stops answering, the miner cuts the line and
+  connects again. **On Windows that often failed when the PC was busy as the miner
+  connected, both at a start and later**: in a test on a busy PC, 20 of 25 miners that had
+  just started stayed where they were. The log said `watchdog requested reconnect
+  (shutting socket)` time and again, but nothing happened until the pool answered again
+  or closed the line, or somebody restarted the miner.
+- In the same test all 25 now connect again. Versions v0.1.7 to v0.2.4 have this fault,
+  on Windows only.
+- So while the pool has no new work, a Windows miner now does what the others do: after
+  five minutes it connects again, and then about every 15 seconds until work comes.
+
 ### The bundled relay is off by default
 
 - **The start scripts no longer start `csd-relay-node`, and they stop one that is
