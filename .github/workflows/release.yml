@@ -121,6 +121,11 @@ jobs:
       - name: Install Rust (stable)
         run: rustup toolchain install stable --profile minimal --no-self-update
 
+      # The fault that this test guards against exists only on Windows.
+      - name: Test that the miner can cut a dead connection
+        timeout-minutes: 15
+        run: cargo test --locked --test first_connection_can_be_cut
+
       - name: Prepare dist folder
         shell: pwsh
         run: New-Item -ItemType Directory -Force dist | Out-Null

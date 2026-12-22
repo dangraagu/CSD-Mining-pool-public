@@ -58,6 +58,7 @@
   or closed the line, or somebody restarted the miner.
 - In the same test all 25 now connect again. Versions v0.1.7 to v0.2.4 have this fault,
   on Windows only.
+- Should a cut ever be refused again, the log says so, and why: `socket not shut`.
 - So while the pool has no new work, a Windows miner now does what the others do: after
   five minutes it connects again, and then about every 15 seconds until work comes.
 

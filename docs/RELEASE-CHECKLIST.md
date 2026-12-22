@@ -110,7 +110,8 @@ rigs — this is the v0.2.0 failure. Use `cargo-zigbuild` with an explicit
       tag push (`release.yml` `linux:` job, `cargo zigbuild ... .2.27`). The local
       build above is your pre-flight; CI is the artifact source of record.
 
-- [ ] **`[CI][BLOCKING]` The `windows` job ran the Windows script tests** (`tests/*_bat.sh`).
+- [ ] **`[CI][BLOCKING]` The `windows` job ran the Windows script tests** (`tests/*_bat.sh`)
+      **and the test that the miner can cut a dead connection.**
       A green `test` job says nothing about Windows: it runs on Linux and skips them.
       Before the tag, push the release branch and start the workflow on it by hand. That
       builds and tests everything, and publishes nothing:
@@ -120,6 +121,7 @@ rigs — this is the v0.2.0 failure. Use `cargo-zigbuild` with an explicit
       Locally, in Git Bash on Windows:
       ```bash
       for t in tests/*_bat.sh tests/mineauto_preverify_fallback.sh; do bash "$t" || echo "FAILED: $t"; done
+      cargo test                                  # all Rust tests; no job runs them all
       ```
 
 ## Phase 3 — CI objdump GLIBC-floor gate `[CI][BLOCKING]`
@@ -200,8 +202,8 @@ before tagging. This is the single gate that would have stopped v0.2.0.
       runs. Run `csd-gpu-miner-hiveos-seed` (= the CPU build) in the sandbox.
 - [ ] **No `GLIBC_* not found`, no immediate exit, no relaunch loop** on any
       binary. Any such failure `[BLOCKING]` — do not tag.
-- [ ] **Each log says `stratum: connected to`**, and for a GPU build also
-      `backend=cuda ready` or `backend=opencl ready`. The miner waits when it cannot
+- [ ] **Each log says `stratum: connected to`**, and for a GPU build that ran on a card
+      also `backend=cuda ready` or `backend=opencl ready`. The miner waits when it cannot
       reach the pool, and the GPU part starts only after the connection. So "it is still
       running" proves nothing by itself. `[BLOCKING]`
 

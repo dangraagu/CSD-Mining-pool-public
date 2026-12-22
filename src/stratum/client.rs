@@ -943,6 +943,24 @@ struct ClientWatchdog {
     writer: Arc<Mutex<TcpStream>>,
 }
 
+impl ClientWatchdog {
+    /// Shut the socket so the reader's existing reconnect path (the af8c236-blessed
+    /// classify_read → reconnect) fires promptly — never a forked reconnect. Returns how
+    /// it went, for the log.
+    fn cut(&self) -> String {
+        let shut = match self.writer.lock() {
+            Ok(w) => w
+                .shutdown(std::net::Shutdown::Both)
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        match shut {
+            Ok(()) => "shutting socket".to_string(),
+            Err(e) => format!("socket not shut: {e}"),
+        }
+    }
+}
+
 impl WatchdogView for ClientWatchdog {
     fn snapshot(&self) -> WatchdogSnapshot {
         WatchdogSnapshot {
@@ -953,13 +971,8 @@ impl WatchdogView for ClientWatchdog {
         }
     }
     fn request_reconnect(&self) {
-        // Shut the socket so the reader's existing reconnect path (the
-        // af8c236-blessed classify_read → reconnect) fires promptly — never a
-        // forked reconnect.
-        if let Ok(w) = self.writer.lock() {
-            let _ = w.shutdown(std::net::Shutdown::Both);
-        }
-        tracing::warn!("stratum: watchdog requested reconnect (shutting socket)");
+        let cut = self.cut();
+        tracing::warn!("stratum: watchdog requested reconnect ({cut})");
     }
     fn request_failover(&self) {
         // Arm the one-shot failover flag, THEN shut the socket. The reader's
@@ -968,10 +981,8 @@ impl WatchdogView for ClientWatchdog {
         // endpoint — reconnect() is never forked. Set the flag BEFORE the
         // shutdown so it's always visible by the time the reader wakes.
         self.shared.force_failover.store(true, Ordering::Relaxed);
-        if let Ok(w) = self.writer.lock() {
-            let _ = w.shutdown(std::net::Shutdown::Both);
-        }
-        tracing::warn!("stratum: watchdog requested FAILOVER (rotate endpoint + reconnect)");
+        let cut = self.cut();
+        tracing::warn!("stratum: watchdog requested FAILOVER (rotate endpoint + reconnect; {cut})");
     }
 }
 
@@ -1861,7 +1872,7 @@ mod tests {
     /// dials the backup again, not the primary.
     #[test]
     fn first_connection_moves_on_to_the_backup() {
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = stop_after_a_minute();
         let end_the_test = Arc::clone(&stop);
         let (primary, primary_seen) = fake_pool(move |n, _hang_up| {
             // Only reached by a miner that does not move on.
@@ -1899,7 +1910,7 @@ mod tests {
             ),
             ("null", "mining.authorize returned false"),
         ] {
-            let stop = Arc::new(AtomicBool::new(false));
+            let stop = stop_after_a_minute();
             let end_the_test = Arc::clone(&stop);
             let (addr, seen) = fake_pool(move |n, mut sock| {
                 let mut br = BufReader::new(sock.try_clone().unwrap());
@@ -1925,7 +1936,7 @@ mod tests {
     /// And the tries come 1, 2, 4 ... seconds apart, like later ones: no hammering.
     #[test]
     fn first_connection_stops_waiting_when_it_is_told_to() {
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = stop_after_a_minute();
         let tries = Arc::new(Mutex::new(Vec::new()));
         let (set, log) = (Arc::clone(&stop), Arc::clone(&tries));
         let (addr, seen) = fake_pool(move |n, _hang_up| {
@@ -2086,6 +2097,28 @@ mod tests {
         drop(client);
         let _ = server_a.join();
         let _ = server_b.join();
+    }
+
+    /// A cut that is refused must not look like one that worked. That hid a fault on
+    /// Windows up to v0.2.4.
+    #[test]
+    fn the_log_says_when_the_socket_could_not_be_shut() {
+        let watchdog = |sock: TcpStream| ClientWatchdog {
+            shared: fresh_shared("aabbccdd", 4),
+            writer: Arc::new(Mutex::new(sock)),
+        };
+        // A socket that is not connected refuses, as the clone did.
+        let any = "127.0.0.1:0";
+        #[cfg(windows)]
+        let refuses = std::os::windows::io::OwnedSocket::from(TcpListener::bind(any).unwrap());
+        #[cfg(not(windows))]
+        let refuses = std::os::fd::OwnedFd::from(std::net::UdpSocket::bind(any).unwrap());
+        let said = watchdog(TcpStream::from(refuses)).cut();
+        assert!(said.starts_with("socket not shut: "), "it said: {said}");
+
+        let l = TcpListener::bind(any).unwrap();
+        let connected = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        assert_eq!(watchdog(connected).cut(), "shutting socket");
     }
 
     /// Unit: `request_failover` arms the one-shot `force_failover` flag (so the
