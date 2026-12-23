@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — Windows mines again, the miner waits for the pool, and the bundled relay is off by default
+## v0.2.5 — 2026-12-24 — Windows mines again, the miner waits for the pool, and the bundled relay is off by default
 
 ### Windows: run `install-csd-miner.bat` once more
 
@@ -85,8 +85,17 @@
   v0.2.4 end right there and leave the machine without a miner.
   From this version on, the miners are started again.
 - **Nothing is deleted.** The README lists what the relay left on disk.
-- **The mining code is unchanged.** A new test runs the miner's own header and coinbase
-  code against five real blocks mined after height 168,000 (`tests/pq_real_blocks.rs`).
+- For those who turn it on: one of the six addresses that it starts from no longer
+  answered, and is gone.
+
+### The network has new rules since 21 December 2026 (block 168,000)
+
+- **The mining code is unchanged**, and does not have to change. A new test runs the
+  miner's own header and coinbase code against five real blocks mined after height
+  168,000 (`tests/pq_real_blocks.rs`).
+- **The guides say what the pool does now.** There is no fee until the end of February
+  2027, and 1% after that. A block is paid a little over 3 hours after it is found,
+  because the network lets nobody spend its reward until 100 more blocks have come.
 
 ## v0.2.4 — 2026-07-19 — whole-rig HiveOS stats + GPU-model reporting
 
