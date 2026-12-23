@@ -92,6 +92,7 @@ LAUNCHER=""; WINDOWS=0
 # That one is not in the list of events, and STOP does not end it. So look for the scripts of this
 # test by the name of the work folder in their command line. No answer counts as "something is left".
 scripts_left() {
+  LEFT=""; [ -n "${SANDBOX##*/}" ] || return 1          # without a name every cmd.exe would fit
   LEFT="$(CSD_T_NAME="${SANDBOX##*/}" timeout 30 powershell -NoProfile -Command '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "cmd.exe" -and "$($_.CommandLine)".Contains($env:CSD_T_NAME) } | ForEach-Object { $_.ProcessId }; "end"' 2>/dev/null | tr '\r\n' '  ')"
   case "$LEFT" in *end*) LEFT="${LEFT%end*}" ;; *) LEFT="unknown" ;; esac
   LEFT="${LEFT## }"; [ -n "${LEFT// /}" ]
@@ -100,7 +101,7 @@ launcher_is_there() {   # the one that we started, or a window that it has hande
   kill -0 "$LAUNCHER" 2>/dev/null && return 0
   count '^cmd '
   if [ "$N" -gt "$WINDOWS" ]; then field cmd 1; alive "$F" cmd.exe && return 0; fi
-  scripts_left
+  scripts_left && [ "$LEFT" != unknown ]
 }
 wait_for() {   # wait_for <seconds> <command>: gives up early when the launcher has been gone for a while
   local end=$((SECONDS + $1 * SLOW)) seen=$SECONDS; shift
@@ -121,13 +122,13 @@ miners_end() {   # the stand-ins end by themselves when they see the file STOP
 stop_all() {     # the launcher too, with what it started, and every window that it has opened
   local pid n=0
   : > "$REL/STOP"
-  if kill -0 "$LAUNCHER" 2>/dev/null; then taskkill //F //T //PID "$(cat "/proc/$LAUNCHER/winpid" 2>/dev/null)" >/dev/null 2>&1; fi
+  if kill -0 "$LAUNCHER" 2>/dev/null; then timeout 60 taskkill //F //T //PID "$(cat "/proc/$LAUNCHER/winpid" 2>/dev/null)" >/dev/null 2>&1; fi
   sleep 1
   while scripts_left; do
     if [ "$n" -ge $((10 * SLOW)) ]; then fail "test setup" "a script of an earlier step cannot be stopped: $LEFT"; break; fi
     for pid in $LEFT; do
       more_than 0 "^cmd $pid " || echo "  (still there after the stop, now ended: process $pid)"
-      taskkill //F //T //PID "$pid" >/dev/null 2>&1
+      timeout 60 taskkill //F //T //PID "$pid" >/dev/null 2>&1
     done
     n=$((n + 1)); sleep 0.5
   done
@@ -247,7 +248,7 @@ start() {     # start <name of this run> <script> <file with what the user types
     unset CSD_GPU_IDS CSD_RELAY CSD_NO_RELAY CSD_ON_CRASH MAX_RESTARTS BASE_URL RAW_BASE CSD_INSTALL_NO_EXEC
     export PATH="$SHIMS:$SYS/System32:$SYS:$SYS/System32/Wbem:$SYS/System32/WindowsPowerShell/v1.0:$PATH"
     [ -z "${HOOK:-}" ] || { export MAX_RESTARTS=0 CSD_ON_CRASH; CSD_ON_CRASH="$(cygpath -w "$HOOK")"; }
-    export LIVE_SEC=1 CHECK_MIN=0 LOCALAPPDATA CSD_T_REL CSD_T_LOG CSD_T_SCRIPT; CSD_T_SCRIPT="$(cygpath -w "$2")"
+    export LIVE_SEC=1 CHECK_MIN="${EVERY:-0}" LOCALAPPDATA CSD_T_REL CSD_T_LOG CSD_T_SCRIPT; CSD_T_SCRIPT="$(cygpath -w "$2")"
     LOCALAPPDATA="$(cygpath -w "$LOCAL")"; CSD_T_REL="$(cygpath -w "$REL")"; CSD_T_LOG="$(cygpath -w "$LOG")"
     exec "$CMD_EXE" //d //c "$(cygpath -w "$SANDBOX/$1.cmd")" ) < "$3" > "$SANDBOX/$1.txt" 2>&1 &
   LAUNCHER=$!
@@ -317,6 +318,11 @@ publish 0.2.7 "$SRC/mine-auto.bat"                                     # its lau
 wait_for 60 more_than 0 "$V27"
 check "4e the launcher that was put ready before that is gone"        'tail_of offline; ls "$RIG"' wait_for 40 gone
 check "4f it is still running, and cmd.exe had no errors"             'cmd_errors offline' runs_clean offline
+stop_all; : > "$REL/OFFLINE"; count '^ask'; before=$N                   # now with 15 minutes between two questions
+EVERY=15 start waits "$ONE" "$SANDBOX/nothing"
+wait_for 60 more_than $((before + 3)) '^ask'
+check "4g as long as nothing mines, it asks again at once"            'count "^ask"; echo "asked $((N - before)) times"; tail_of waits' more_than $((before + 3)) '^ask'
+rm -f "$REL/OFFLINE"
 
 # ── 5. the other launcher: mine-all-gpus.bat ──────────────────────────────
 stop_all; cp "$SRC/mine-all-gpus.bat" "$RIG/mine-all-gpus.bat"; count "$V27"; before=$N
@@ -327,6 +333,11 @@ publish 0.2.8 "$SRC/mine-auto.bat"
 wait_for 60 more_than 0 "$V28"; rounds 3; count "$V28"
 check "5b it takes a new release, once"                               'echo "$N starts, $CARDS cards"; grep -a "0\.2\.8" "$LOG"; tail_of all' test "$N" -eq "$CARDS"
 check "5c it is still running, and cmd.exe had no errors"             'cmd_errors all' runs_clean all
+BIN="$(cygpath -w "$LOCAL/csd-pool-miner/$MINER")"; attrib.exe +R "$BIN"  # so that the next file cannot take its place
+count "$V28"; before=$N; publish 0.2.9 "$SRC/mine-auto.bat"
+wait_for 60 more_than "$before" "$V28"
+check "5d when the new miner cannot be put in place, the old one mines on" 'tail_of all; cat "$LOG"' more_than "$before" "$V28"
+attrib.exe -R "$BIN"
 
 # ── 6. a new wallet: create-wallet.bat (it always uses the cpu build) ─────
 if [ "$VARIANT" = cpu ]; then
