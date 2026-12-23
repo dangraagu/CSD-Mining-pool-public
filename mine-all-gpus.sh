@@ -105,12 +105,13 @@ download() {
 # frozen fleet). The CDN download path has no per-IP limit. Bare version, no
 # leading 'v'. Empty on offline/404 → caller no-ops (keeps mining); we never fall
 # back to the rate-limited API.
+# The answer may take a minute at most, or curl waits for ever on a silent line.
 latest_tag() {
   local url="https://github.com/$REPO/releases/latest/download/latest-version.txt" out
   if command -v curl >/dev/null 2>&1; then
-    out="$(curl -fsSL -H 'User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
+    out="$(curl -fsSL -m 60 -H 'User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
   elif command -v wget >/dev/null 2>&1; then
-    out="$(wget -qO- --header='User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
+    out="$(wget -qO- --timeout=60 --tries=1 --header='User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
   else
     return 0
   fi
@@ -149,14 +150,16 @@ expected_sha() {
 }
 
 # Download the latest $VARIANT build, VERIFY it, and only then atomically swap
-# it onto $BIN. NEVER writes an unverified binary onto the live path. On a
-# non-cpu 404, falls back to the cpu asset (and updates VARIANT/BIN_NAME/BIN).
+# it onto $BIN. NEVER writes an unverified binary onto the live path. If the GPU
+# build cannot be fetched and there is no miner on the disk, takes the cpu build
+# (and updates VARIANT/BIN_NAME/BIN). With a miner on the disk it never does: one
+# broken line would leave the rig on the CPU until somebody starts it again.
 # Returns non-zero (leaving the running binary untouched) if no verified binary
 # could be staged — so the caller always keeps the current miners running.
 download_verify_swap() {
   local staged="$BIN.new" want
   if ! download "https://github.com/$REPO/releases/latest/download/$BIN_NAME" "$staged"; then
-    if [ "$VARIANT" != "cpu" ]; then
+    if [ "$VARIANT" != "cpu" ] && [ ! -x "$BIN" ]; then
       echo "[!] '$VARIANT' build unavailable (download failed / 404). Falling back to the cpu build." >&2
       VARIANT="cpu"; BIN_NAME="csd-pool-miner-linux-cpu"; BIN="$DATA_DIR/$BIN_NAME"; staged="$BIN.new"
       download "https://github.com/$REPO/releases/latest/download/$BIN_NAME" "$staged" || { rm -f "$staged"; return 1; }
@@ -210,9 +213,8 @@ installed_version() {
 }
 
 # --- 1. download the latest binary (verified) ------------------------------
-# The amd/OpenCL asset is built continue-on-error and may be missing from a
-# release; if the requested variant 404s, download_verify_swap falls back to the
-# cpu build, which is always published. We verify BEFORE running it.
+# If the requested build cannot be fetched, the miner of last time is used, and only
+# on a machine without one the cpu build. We verify BEFORE running it.
 BIN_NAME="csd-pool-miner-linux-$VARIANT"
 BIN="$DATA_DIR/$BIN_NAME"
 echo "Downloading + verifying $BIN_NAME ..."

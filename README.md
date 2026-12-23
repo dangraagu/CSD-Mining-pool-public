@@ -50,7 +50,7 @@ address. If you use `create-wallet.bat` or `csd-dashboard.bat`, download them ag
 **The installer ends by starting `mine-auto.bat`, and now that mines**: one window for itself
 and one for each card. If you use the Windows service or `mine-all-gpus.bat` instead, close
 all of these windows before you start yours (the service: `sc start csd-pool-miner`).
-Otherwise two miners share each card.
+Otherwise two miners share a card.
 
 Prefer to run the binary yourself? Grab the matching
 `csd-pool-miner-<nvidia|amd|cpu>.exe` from
@@ -550,7 +550,8 @@ is mining keeps mining on the binary it already has.
 **Only the start of `mine-auto` needs GitHub.** It fetches the latest version before
 the first miner starts. When GitHub does not answer, for example because the network
 is not up yet after a power cut, it says so and asks again every half minute until
-it does.
+it does. When GitHub answers and the download then breaks off, it tries again after
+15 minutes. Until then `mine-auto.sh` mines with the miner that is on the disk.
 
 ### The bundled relay is off
 

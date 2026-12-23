@@ -12,6 +12,9 @@
 # a clock in a file, and "date +%s" reads it. No network: "curl" serves a local folder, and
 # fails as long as the case says so. The miner is a stand-in that notes when it starts.
 #
+# The last cases are about an answer that never comes although the line is open. Then curl
+# waits for ever, unless it is told how long it may take.
+#
 # Run:   bash tests/launcher_start_offline.sh
 # Exit:  0 = all pass, 1 = at least one failure
 set -uo pipefail
@@ -42,10 +45,12 @@ EOF
 cat > "$SANDBOX/shims/curl" <<'EOF'
 #!/usr/bin/env bash
 out=""; url=""
-while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; https://*) url="$1" ;; esac; shift; done
+limit=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; -m|--max-time) limit="$2"; shift ;; https://*) url="$1" ;; esac; shift; done
 name="${url##*/}"
 if [ "$name" = latest-version.txt ]; then
   cat "$CASE/clock" >> "$CASE/asked"
+  if [ "${NEVER_ANSWERS:-0}" = 1 ]; then [ -n "$limit" ] && exit 28; exec "$REAL_SLEEP" 30; fi
   n=$(wc -l < "$CASE/asked")
   if [ "$n" -ge "$SILENT_FROM" ] && [ "$n" -le "$SILENT_TO" ]; then exit 6; fi
 fi
@@ -62,15 +67,16 @@ esac
 cat "\$CASE/clock" >> "\$CASE/mined"
 while :; do "$REAL_SLEEP" 0.2; done
 EOF
+printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/shims/pkill"      # never touch a miner outside this test
 chmod +x "$SANDBOX"/shims/* "$SANDBOX/release/csd-pool-miner-linux-cpu"
 echo 9.9.9 > "$SANDBOX/release/latest-version.txt"
 cp "$SRC" "$SANDBOX/release/mine-auto.sh"
 ( cd "$SANDBOX/release" && sha256sum csd-pool-miner-linux-cpu mine-auto.sh > SHA256SUMS )
 
-# run_case <name> <GitHub is silent from question> <to question> <until this time on the clock>
+# run_case <name> <GitHub is silent from question> <to question> <until this time on the clock> [at most so many real seconds]
 run_case() {
-  local end=$((SECONDS + 60))
-  export SANDBOX CASE="$SANDBOX/$1" SILENT_FROM="$2" SILENT_TO="$3"
+  local end=$((SECONDS + ${5:-60}))
+  export SANDBOX REAL_SLEEP CASE="$SANDBOX/$1" SILENT_FROM="$2" SILENT_TO="$3"
   mkdir -p "$CASE/home/.config/csd-pool-miner" "$CASE/bin"; cp "$SRC" "$CASE/bin/mine-auto.sh"
   echo 00112233445566778899aabbccddeeff00112233 > "$CASE/home/.config/csd-pool-miner/address.txt"
   echo 1000000 > "$CASE/clock"; : > "$CASE/asked"; : > "$CASE/mined"
@@ -111,6 +117,23 @@ echo "0000000000000000000000000000000000000000000000000000000000000000  csd-pool
 run_case wrong 0 0 2000
 if [ ! -s "$CASE/mined" ] && [ "$(wc -l < "$CASE/asked")" -ge 2 ] && [ "$(shortest)" -ge 900 ]; then ok "C1 a file with a wrong checksum is not fetched again before 15 minutes"
 else fail "C1 a file with a wrong checksum is not fetched again before 15 minutes" "asked at second: $(times asked). Miner started at second: $(times mined)"; fi
+
+# D. The line is open, but the answer never comes.
+export NEVER_ANSWERS=1
+run_case deaf 0 0 200 8
+if [ "$(wc -l < "$CASE/asked")" -ge 3 ] && grep -q "GitHub does not answer" "$CASE/said"; then ok "D1 mine-auto.sh does not wait for ever for an answer"
+else fail "D1 mine-auto.sh does not wait for ever for an answer" "asked at second: $(times asked). It said: $(tail -n 2 "$CASE/said" | tr '\n' '|')"; fi
+# The same question in the other scripts. On HiveOS it comes before the miner starts.
+TREE="$(dirname "$SRC")"
+for where in mine-all-gpus.sh:latest_tag hiveos/h-run.sh:ua_latest_tag deploy/systemd/csd-pool-miner-update.sh:latest_version; do
+  script="${where%:*}"; question="${where#*:}"
+  { echo 'REPO=someone/something'
+    tr -d '\r' < "$TREE/$script" | awk -v name="$question() {" 'index($0, name) == 1 {inside = 1} inside {print} inside && /^}/ {exit}'
+    echo "$question; echo went on"; } > "$SANDBOX/question.sh"
+  answer="$(PATH="$SANDBOX/shims:$PATH" timeout 5 bash "$SANDBOX/question.sh" 2>&1)"
+  if grep -q -F "$question() {" "$SANDBOX/question.sh" && [ "$answer" = "went on" ]; then ok "D2 $script does not wait for ever for an answer"
+  else fail "D2 $script does not wait for ever for an answer" "after 5 seconds: ${answer:-still waiting}"; fi
+done
 
 echo; echo "  Passed: $PASS  Failed: $FAIL"
 [ "$FAIL" -eq 0 ]

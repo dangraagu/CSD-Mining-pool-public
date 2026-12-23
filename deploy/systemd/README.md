@@ -188,8 +188,9 @@ sudo systemctl enable --now csd-pool-miner-update.timer
 ```
 
 Pick which build to track (optional). By default the helper auto-detects a GPU
-(NVIDIA → `nvidia`, AMD/OpenCL → `amd`, else `cpu`) and falls back to the `cpu`
-asset on a 404. To pin it, add a line to `/etc/csd-pool-miner.env` (the updater
+(NVIDIA → `nvidia`, AMD/OpenCL → `amd`, else `cpu`). When that build cannot be
+fetched it keeps the miner that is installed, and takes the `cpu` build only if there
+is none. To pin the build, add a line to `/etc/csd-pool-miner.env` (the updater
 reads the same EnvironmentFile as the miner):
 
 ```ini

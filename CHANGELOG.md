@@ -14,7 +14,7 @@
   `csd-dashboard.bat`, download them again by hand.
 - **The installer ends by starting `mine-auto.bat`, and now that mines.** If you use the
   Windows service or `mine-all-gpus.bat` instead, close all of its windows before you
-  start yours. Otherwise two miners share each card.
+  start yours. Otherwise two miners share a card.
 - What was wrong. Each fault hid the next one:
   - In `mine-auto.bat` the `)` in `GPU(s).` ended the block that the line is in.
   - So did a `)` in the path, as in `mine-auto (1).bat`, which is what a browser calls a
@@ -57,8 +57,24 @@
 
 - `mine-auto` fetches the latest version before the first miner starts. When GitHub did
   not answer, nothing mined, and it asked again after 15 minutes. That could happen when a
-  machine started faster than its network after a power cut. **As long as nothing mines, it
-  now asks again every half minute**, and says so (`mine-auto.sh` and `mine-auto.bat`).
+  machine started faster than its network after a power cut. **As long as GitHub does not
+  answer and nothing mines, it now asks again every half minute**, and says so
+  (`mine-auto.sh` and `mine-auto.bat`).
+- The Linux scripts now give GitHub a minute to answer, as the Windows scripts do. On a
+  line that was open but silent they waited for ever.
+
+### A broken download does not move a GPU rig to the CPU (Linux and HiveOS)
+
+- When the GPU build could not be fetched, the scripts took the CPU build instead. That was
+  meant for a release without a GPU build, but **one broken line during an update was
+  enough**, and `mine-auto.sh`, `mine-all-gpus.sh` and the systemd updater then stayed with
+  the CPU build. (HiveOS tried again at its next start.) Now they keep the GPU build that is
+  on the disk, and try again after 15 minutes. Only a machine without any miner takes the
+  CPU build.
+- When a download breaks off as `mine-auto.sh` starts, it now mines with the miner that is
+  on the disk. `mine-all-gpus.sh` does that too, also without a network: with a GPU build on
+  the disk it ended instead.
+- A release now is not published when one of its files is missing.
 
 ### Windows: the miner can get away from a pool that has gone silent
 

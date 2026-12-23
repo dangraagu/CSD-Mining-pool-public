@@ -537,7 +537,7 @@ jobs:
           cd dist
           # Every file that a rig, an installer or a guide asks for must be here, or nothing
           # is published. The GPU builds may fail without stopping the build jobs, and a rig
-          # that does not find its GPU build takes the CPU build and stays there.
+          # up to v0.2.4 that does not find its GPU build takes the CPU build and stays there.
           # (tests/release_has_every_file.sh runs this step.)
           missing=0
           for f in csd-pool-miner-{cpu,nvidia,amd}.exe csd-pool-miner-linux-{cpu,nvidia,amd} \
@@ -545,7 +545,9 @@ jobs:
                    latest-version.txt csdpool.tar.gz; do
             [ -s "$f" ] || { echo "::error::$f is missing or empty, so this release is not published"; missing=1; }
           done
-          [ "$missing" -eq 0 ] || exit 1
+          # The build job counts as a success even when a GPU build failed, so "Re-run failed
+          # jobs" would only run this step again, with the same files.
+          [ "$missing" -eq 0 ] || { echo "::error::To build again: Re-run all jobs"; exit 1; }
           # One checksums file over every published asset (sha256sum format:
           # "<hex>  <filename>"), which verify-file / sha256sum -c read back.
           # Build an explicit file list that EXCLUDES SHA256SUMS itself so the

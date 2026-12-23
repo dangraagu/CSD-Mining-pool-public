@@ -186,12 +186,14 @@ download() {
 # such per-IP limit. Output is the bare version (e.g. "0.1.10", no leading 'v').
 # On offline/404 we return empty and the caller cleanly no-ops (keeps mining) —
 # we deliberately do NOT fall back to the rate-limited API.
+# The answer may take a minute at most: on a line that is open but silent, curl waits for
+# ever, and this script does nothing else meanwhile.
 latest_tag() {
   local url="https://github.com/$REPO/releases/latest/download/latest-version.txt" out
   if command -v curl >/dev/null 2>&1; then
-    out="$(curl -fsSL -H 'User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
+    out="$(curl -fsSL -m 60 -H 'User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
   elif command -v wget >/dev/null 2>&1; then
-    out="$(wget -qO- --header='User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
+    out="$(wget -qO- --timeout=60 --tries=1 --header='User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
   else
     return 0
   fi
@@ -242,13 +244,15 @@ expected_sha() {
 #      staging copy and keep the running binary (return non-zero),
 #   4. if no SHA256SUMS is published (pre-P4 release), log and accept the
 #      download (backwards-compat) rather than hard-blocking updates.
-# If a non-cpu variant's asset is missing (404), fall back to the cpu build
-# (always published), updating VARIANT/BIN_NAME/BIN so the loop tracks cpu.
+# If the GPU build cannot be fetched and there is no miner on the disk, take the cpu
+# build instead, and update VARIANT/BIN_NAME/BIN so the loop tracks cpu. With a miner on
+# the disk that would be a bad trade: one broken line is enough to get here, and the rig
+# would mine on the CPU until somebody starts it again.
 # Returns non-zero only if no usable, verified binary could be staged.
 download_verify_swap() {
   local staged="$BIN.new" want
   if ! download "https://github.com/$REPO/releases/latest/download/$BIN_NAME" "$staged"; then
-    if [ "$VARIANT" != "cpu" ]; then
+    if [ "$VARIANT" != "cpu" ] && [ ! -x "$BIN" ]; then
       echo "[!] '$VARIANT' build unavailable (download failed / 404). Falling back to the cpu build." >&2
       VARIANT="cpu"
       BIN_NAME="csd-pool-miner-linux-$VARIANT"
@@ -907,7 +911,7 @@ LAST_UPDATE_CHECK=0 # epoch seconds of the last update poll
 do_update_check() {
   local latest
   latest="$(latest_tag || true)"
-  if [ -z "$latest" ] && [ "$INSTALLED" = "none" ]; then
+  if [ -z "$latest" ] && [ "$INSTALLED" = "none" ] && ! miners_running; then
     # Nothing runs yet: the network is not up after a power cut, or GitHub is silent just
     # as this script has replaced itself. LAST_UPDATE_CHECK stays as it is, so the loop
     # asks again at its next tick, and not after CHECK_MIN minutes.
@@ -936,9 +940,10 @@ do_update_check() {
       fi
     else
       echo "[$(date '+%H:%M:%S')] update not applied (download/verify failed); keeping current, will retry."
-      # If we had a running set, bring it back so a failed update doesn't leave
-      # the rig idle.
-      [ "$INSTALLED" != "none" ] && start_miners
+      # Nothing was replaced, so mine with the miner on the disk: the one that ran until
+      # now, or the one of last time when this is the start. (It was verified when it was
+      # put there. A damaged one is replaced at the next check.)
+      [ -x "$BIN" ] && start_miners
     fi
   fi
   LAST_UPDATE_CHECK="$(date +%s)"

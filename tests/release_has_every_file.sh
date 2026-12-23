@@ -3,8 +3,8 @@
 #
 # WHY: the GPU builds in release.yml may fail without stopping the build (so that a test
 # build always gives the CPU build). On a tag that would publish a release without, for
-# example, the NVIDIA build. A rig that asks for it then takes the CPU build and stays
-# there, and every rig asks within 15 minutes.
+# example, the NVIDIA build. A rig up to v0.2.4 that asks for it then takes the CPU build and
+# stays there, and every rig asks within 15 minutes.
 #
 # The step runs here as it stands in the workflow, on empty folders with small files in
 # them. On GitHub it only runs on a tag, so there it would be tried for the first time in

@@ -73,12 +73,13 @@ download() {
 
 # FIX #8: latest version from the CDN asset (NOT api.github.com). Bare version,
 # no leading 'v'. Empty on offline/404 → caller no-ops (keeps the miner as-is).
+# The answer may take a minute at most, or curl waits for ever on a silent line.
 latest_version() {
   local url="https://github.com/$REPO/releases/latest/download/latest-version.txt" out
   if command -v curl >/dev/null 2>&1; then
-    out="$(curl -fsSL -H 'User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
+    out="$(curl -fsSL -m 60 -H 'User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
   elif command -v wget >/dev/null 2>&1; then
-    out="$(wget -qO- --header='User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
+    out="$(wget -qO- --timeout=60 --tries=1 --header='User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
   else
     return 0
   fi
@@ -120,16 +121,18 @@ expected_sha() {
 }
 
 # Download the matching variant build, VERIFY it, and atomically swap it onto
-# $BIN. NEVER writes an unverified binary onto the live path. On a non-cpu 404,
-# falls back to the cpu asset. Returns non-zero (leaving $BIN untouched) if no
-# verified binary could be staged. Echoes nothing on the happy path.
+# $BIN. NEVER writes an unverified binary onto the live path. If the GPU build
+# cannot be fetched and there is no $BIN yet, takes the cpu asset. With a $BIN it
+# never does: one broken line would leave the machine on the CPU until the next
+# release. Returns non-zero (leaving $BIN untouched) if no verified binary could be
+# staged. Echoes nothing on the happy path.
 download_verify_swap() {
   local variant asset staged want got
   variant="$(resolve_variant)"
   asset="csd-pool-miner-linux-$variant"
   staged="$BIN.new"
   if ! download "https://github.com/$REPO/releases/latest/download/$asset" "$staged"; then
-    if [ "$variant" != "cpu" ]; then
+    if [ "$variant" != "cpu" ] && [ ! -x "$BIN" ]; then
       log "'$variant' build unavailable (404/failed); falling back to the cpu build."
       asset="csd-pool-miner-linux-cpu"
       download "https://github.com/$REPO/releases/latest/download/$asset" "$staged" || { rm -f "$staged"; return 1; }

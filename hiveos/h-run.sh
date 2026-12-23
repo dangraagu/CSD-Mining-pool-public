@@ -347,12 +347,14 @@ ua_download() {
 # silently stops updating. The CDN download path has no per-IP limit. Bare
 # version (no leading 'v'); empty on offline/404 → caller keeps mining on the
 # installed binary. We never fall back to the rate-limited API.
+# The answer may take a minute at most, or curl waits for ever on a silent line. At a
+# start the miner waits for this answer.
 ua_latest_tag() {
   url="https://github.com/$REPO/releases/latest/download/latest-version.txt"
   if command -v curl >/dev/null 2>&1; then
-    out="$(curl -fsSL -H 'User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
+    out="$(curl -fsSL -m 60 -H 'User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
   elif command -v wget >/dev/null 2>&1; then
-    out="$(wget -qO- --header='User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
+    out="$(wget -qO- --timeout=60 --tries=1 --header='User-Agent: csd-miner' "$url" 2>/dev/null)" || return 0
   else
     return 0
   fi
@@ -392,9 +394,11 @@ ua_expected_sha() {
 
 # Download the matching variant build, VERIFY it, and only then atomically swap
 # it onto $UPDATE_BIN (= $CUSTOM_BIN). NEVER writes an unverified binary onto the
-# live path. On a non-cpu 404, falls back to the cpu asset. Returns non-zero
-# (and leaves the running binary untouched) if no verified binary could be
-# staged — so the caller can always keep mining on the current binary.
+# live path. If the GPU build cannot be fetched and there is no $UPDATE_BIN, takes
+# the cpu asset. With an $UPDATE_BIN it never does: one broken line would swap a GPU
+# build for the cpu build. Returns non-zero (and leaves the running binary untouched)
+# if no verified binary could be staged — so the caller can always keep mining on the
+# current binary.
 ua_download_verify_swap() {
   variant="$(update_variant)"
   asset="csd-pool-miner-linux-$variant"
@@ -405,7 +409,7 @@ ua_download_verify_swap() {
   # away. Any stale ".new.*" from a hard-killed updater is swept at startup.
   staged="$UPDATE_BIN.new.$$"
   if ! ua_download "https://github.com/$REPO/releases/latest/download/$asset" "$staged"; then
-    if [ "$variant" != "cpu" ]; then
+    if [ "$variant" != "cpu" ] && [ ! -x "$UPDATE_BIN" ]; then
       echo "[h-run] auto-update: '$variant' build unavailable (404/failed); falling back to cpu build." | tee -a "$LOG"
       variant="cpu"; asset="csd-pool-miner-linux-cpu"
       ua_download "https://github.com/$REPO/releases/latest/download/$asset" "$staged" || { rm -f "$staged"; return 1; }
