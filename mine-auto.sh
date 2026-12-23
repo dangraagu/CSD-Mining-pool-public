@@ -159,17 +159,19 @@ download() {
   # rename(2). The verify-then-swap trust flow downstream is unchanged.
   rm -f "$tmp"
   ( set -C; : > "$tmp" ) 2>/dev/null || { echo "[X] download: staging path '$tmp' not creatable as a fresh regular file" >&2; return 1; }
+  # Without a max_time the file may take as long as it needs, but a line that has stood still
+  # for a minute is given up: the miners are stopped while the miner is fetched.
   if command -v curl >/dev/null 2>&1; then
     if [ -n "$max_time" ]; then
       curl -fL --retry 3 --max-time "$max_time" -o "$tmp" "$url" && mv "$tmp" "$out"
     else
-      curl -fL --retry 3 -o "$tmp" "$url" && mv "$tmp" "$out"
+      curl -fL --retry 3 --speed-limit 1000 --speed-time 60 -o "$tmp" "$url" && mv "$tmp" "$out"
     fi
   elif command -v wget >/dev/null 2>&1; then
     if [ -n "$max_time" ]; then
       wget --timeout="$max_time" -O "$tmp" "$url" && mv "$tmp" "$out"
     else
-      wget -O "$tmp" "$url" && mv "$tmp" "$out"
+      wget --timeout=60 --tries=4 -O "$tmp" "$url" && mv "$tmp" "$out"
     fi
   else
     echo "[X] Neither 'curl' nor 'wget' is installed." >&2
@@ -964,7 +966,9 @@ while true; do
   # window) we back off (5s,15s,60s capped) and fire the crash hook ONCE, so a
   # flapping rig (driver/hardware fault) is not hammered and the pool is not
   # spammed. A sustained-healthy LIVE_SEC tick resets the counter.
-  if [ "$INSTALLED" != "none" ]; then
+  # (Miners that were started from the disk because a download broke off are looked after
+  # too. INSTALLED is still "none" then.)
+  if [ "$INSTALLED" != "none" ] || [ "${#PIDS[@]}" -gt 0 ]; then
     if ! miners_running; then
       if [ "$RESTARTS" -ge "$MAX_RESTARTS" ]; then
         if [ "$BACKOFF" -eq 0 ]; then BACKOFF=5; else BACKOFF=$((BACKOFF * 3)); fi

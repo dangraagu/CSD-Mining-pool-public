@@ -84,13 +84,14 @@ echo
 # Download $1 -> $2 atomically: fetch to a temp file and only move it into
 # place on success, so a failed/partial download never leaves a 0-byte binary
 # that later gets chmod+x'd and exec'd. Returns non-zero on failure.
+# A line that has stood still for a minute is given up.
 download() {
   local url="$1" out="$2" tmp
   tmp="$out.tmp"
   if command -v curl >/dev/null 2>&1; then
-    curl -fL --retry 3 -o "$tmp" "$url" && mv "$tmp" "$out"
+    curl -fL --retry 3 --speed-limit 1000 --speed-time 60 -o "$tmp" "$url" && mv "$tmp" "$out"
   elif command -v wget >/dev/null 2>&1; then
-    wget -O "$tmp" "$url" && mv "$tmp" "$out"
+    wget --timeout=60 --tries=4 -O "$tmp" "$url" && mv "$tmp" "$out"
   else
     echo "[X] Neither 'curl' nor 'wget' is installed." >&2
     return 1

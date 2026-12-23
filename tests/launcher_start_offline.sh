@@ -12,8 +12,8 @@
 # a clock in a file, and "date +%s" reads it. No network: "curl" serves a local folder, and
 # fails as long as the case says so. The miner is a stand-in that notes when it starts.
 #
-# The last cases are about an answer that never comes although the line is open. Then curl
-# waits for ever, unless it is told how long it may take.
+# The last cases are about a line that is open but silent. Then curl waits for ever, and
+# wget for hours, unless they are told how long it may take.
 #
 # Run:   bash tests/launcher_start_offline.sh
 # Exit:  0 = all pass, 1 = at least one failure
@@ -123,16 +123,41 @@ export NEVER_ANSWERS=1
 run_case deaf 0 0 200 8
 if [ "$(wc -l < "$CASE/asked")" -ge 3 ] && grep -q "GitHub does not answer" "$CASE/said"; then ok "D1 mine-auto.sh does not wait for ever for an answer"
 else fail "D1 mine-auto.sh does not wait for ever for an answer" "asked at second: $(times asked). It said: $(tail -n 2 "$CASE/said" | tr '\n' '|')"; fi
-# The same question in the other scripts. On HiveOS it comes before the miner starts.
+# The same question, and the download of the miner, in every script. Only that function runs,
+# once with only curl on the machine and once with only wget. These stand-ins hang unless they
+# are given a limit. (On HiveOS both come before the miner starts, and mine-auto.sh has
+# stopped its miners when it downloads.)
 TREE="$(dirname "$SRC")"
-for where in mine-all-gpus.sh:latest_tag hiveos/h-run.sh:ua_latest_tag deploy/systemd/csd-pool-miner-update.sh:latest_version; do
-  script="${where%:*}"; question="${where#*:}"
-  { echo 'REPO=someone/something'
-    tr -d '\r' < "$TREE/$script" | awk -v name="$question() {" 'index($0, name) == 1 {inside = 1} inside {print} inside && /^}/ {exit}'
-    echo "$question; echo went on"; } > "$SANDBOX/question.sh"
-  answer="$(PATH="$SANDBOX/shims:$PATH" timeout 5 bash "$SANDBOX/question.sh" 2>&1)"
-  if grep -q -F "$question() {" "$SANDBOX/question.sh" && [ "$answer" = "went on" ]; then ok "D2 $script does not wait for ever for an answer"
-  else fail "D2 $script does not wait for ever for an answer" "after 5 seconds: ${answer:-still waiting}"; fi
+for tool in curl wget; do
+  mkdir -p "$SANDBOX/only-$tool"
+  for t in bash cat cp mv rm sed tr head; do ln -s "$(command -v "$t")" "$SANDBOX/only-$tool/$t"; done
+done
+cat > "$SANDBOX/only-curl/curl" <<'EOF'
+#!/bin/bash
+case " $* " in *" -m "*|*" --max-time "*|*" --speed-time "*) exit 28 ;; esac
+exec "$REAL_SLEEP" 30
+EOF
+cat > "$SANDBOX/only-wget/wget" <<'EOF'
+#!/bin/bash
+case " $* " in *" --timeout="*) exit 4 ;; esac
+exec "$REAL_SLEEP" 30
+EOF
+chmod +x "$SANDBOX/only-curl/curl" "$SANDBOX/only-wget/wget"
+TIMEOUT="$(command -v timeout)"
+for where in mine-auto.sh:latest_tag:download mine-all-gpus.sh:latest_tag:download hiveos/h-run.sh:ua_latest_tag:ua_download \
+             deploy/systemd/csd-pool-miner-update.sh:latest_version:download; do
+  IFS=: read -r script question download <<< "$where"
+  for what in "$question" "$download https://example.invalid/file $SANDBOX/file"; do
+    name="${what%% *}"
+    { echo 'REPO=someone/something'
+      tr -d '\r' < "$TREE/$script" | awk -v name="$name() {" 'index($0, name) == 1 {inside = 1} inside {print} inside && /^}/ {exit}'
+      echo "$what >/dev/null 2>&1; echo went on"; } > "$SANDBOX/one.sh"
+    for tool in curl wget; do
+      answer="$(PATH="$SANDBOX/only-$tool" "$TIMEOUT" 5 bash "$SANDBOX/one.sh" 2>&1)"
+      if grep -q -F "$name() {" "$SANDBOX/one.sh" && [ "$answer" = "went on" ]; then ok "D2 $script, $name with $tool: does not wait for ever"
+      else fail "D2 $script, $name with $tool: does not wait for ever" "after 5 seconds: ${answer:-still waiting}"; fi
+    done
+  done
 done
 
 echo; echo "  Passed: $PASS  Failed: $FAIL"

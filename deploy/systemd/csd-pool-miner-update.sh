@@ -30,7 +30,8 @@ set -euo pipefail
 #
 #  Env knobs (set in /etc/csd-pool-miner.env, read by the .service):
 #    CSD_UPDATE_VARIANT   nvidia | amd | cpu   asset to track (default: auto-
-#                         detect, else cpu). A non-cpu 404 falls back to cpu.
+#                         detect, else cpu). When a GPU build cannot be fetched and
+#                         no miner is installed yet, the cpu build is taken.
 #    CSD_BIN              path to the installed binary
 #                         (default /usr/local/bin/csd-pool-miner)
 #    CSD_UPDATE_REPO      GitHub owner/repo (default dangraagu/CSD-Mining-pool-public)
@@ -60,12 +61,13 @@ resolve_variant() {
 }
 
 # Download $1 -> $2 atomically (temp then move), curl or wget. Non-zero on fail.
+# A line that has stood still for a minute is given up.
 download() {
   local url="$1" out="$2" tmp="$2.dl"
   if command -v curl >/dev/null 2>&1; then
-    curl -fL --retry 3 -o "$tmp" "$url" && mv "$tmp" "$out"
+    curl -fL --retry 3 --speed-limit 1000 --speed-time 60 -o "$tmp" "$url" && mv "$tmp" "$out"
   elif command -v wget >/dev/null 2>&1; then
-    wget -O "$tmp" "$url" && mv "$tmp" "$out"
+    wget --timeout=60 --tries=4 -O "$tmp" "$url" && mv "$tmp" "$out"
   else
     return 1
   fi

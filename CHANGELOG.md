@@ -60,8 +60,9 @@
   machine started faster than its network after a power cut. **As long as GitHub does not
   answer and nothing mines, it now asks again every half minute**, and says so
   (`mine-auto.sh` and `mine-auto.bat`).
-- The Linux scripts now give GitHub a minute to answer, as the Windows scripts do. On a
-  line that was open but silent they waited for ever.
+- The Linux scripts now give GitHub a minute to answer, as the Windows scripts do, and they
+  give up a download that has stood still for a minute. On a line that was open but silent
+  they waited for ever, in the worst case with all cards standing still.
 
 ### A broken download does not move a GPU rig to the CPU (Linux and HiveOS)
 
@@ -74,6 +75,9 @@
 - When a download breaks off as `mine-auto.sh` starts, it now mines with the miner that is
   on the disk. `mine-all-gpus.sh` does that too, also without a network: with a GPU build on
   the disk it ended instead.
+- `mine-auto.sh` fetches its new script by itself, together with this version.
+  `mine-all-gpus.sh` and the systemd updater do not: download them again. On HiveOS see
+  [Getting the current start scripts](docs/HIVEOS.md#getting-the-current-start-scripts).
 - A release now is not published when one of its files is missing.
 
 ### Windows: the miner can get away from a pool that has gone silent

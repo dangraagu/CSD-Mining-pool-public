@@ -11,7 +11,7 @@
 # The whole scripts run here, with their normal times and a fast clock: "sleep" moves a
 # clock in a file, and "date +%s" reads it. No network: "curl" serves a local folder and
 # breaks the downloads that the case names. The miners are stand-ins that note when they
-# start and stop.
+# start and stop. (DIES_AT=<second>: the miners that run then end by themselves.)
 #
 # Run:   bash tests/launcher_keeps_gpu_build.sh
 # Exit:  0 = all pass, 1 = at least one failure
@@ -76,7 +76,11 @@ esac
 card=""; while [ \$# -gt 0 ]; do [ "\$1" = --device ] && card="\$2"; shift; done
 echo "\$(cat "\$CASE/clock") start $build $version card\$card \$\$" >> "\$CASE/miners"
 trap 'echo "\$(cat "\$CASE/clock") stop $build $version card\$card \$\$" >> "\$CASE/miners"; exit 0' TERM
-while :; do "\$REAL_SLEEP" 0.05; done
+born="\$(cat "\$CASE/clock")"; dies=\$((1000000 + \${DIES_AT:-0}))
+while :; do
+  "\$REAL_SLEEP" 0.05; now="\$(cat "\$CASE/clock")"
+  if [ "\$born" -lt "\$dies" ] && [ "\$now" -ge "\$dies" ]; then echo "\$now stop $build $version card\$card \$\$" >> "\$CASE/miners"; exit 1; fi
+done
 EOF
   done
   cp "$SRC/mine-auto.sh" "$dir/"
@@ -139,6 +143,11 @@ new_case auto-start-silent 9.9.8 disk
 run_until 1500 mine-auto.sh NEW_FROM=1 BROKEN="$GPU 1 1" NO_ANSWER=2
 check "B4 mine-auto.sh: while that miner runs, it does not say that nothing is mining, nor ask every half minute" \
   "$(grep -c -x -F latest-version.txt "$CASE/fetched") questions in 25 minutes. $(tail -n 3 "$CASE/said")" patient
+
+# The same, but the miners from the disk end after a while, for example because a card hangs.
+new_case auto-start-dies 9.9.8 disk
+run_until 700 mine-auto.sh NEW_FROM=1 BROKEN="$GPU 1 1" DIES_AT=100
+check "B5 mine-auto.sh: miners from the disk that end are started again, like any other" "$(history)" is 300 "$OLD"
 
 # C. The first start on a machine, and the release has no GPU build. The CPU build is better than nothing.
 new_case auto-first without-gpu

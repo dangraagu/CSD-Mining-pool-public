@@ -328,12 +328,13 @@ ua_write_variant_marker() {
 # Download $1 -> $2 atomically: fetch to a temp file, move into place only on
 # success, so a partial/failed download never leaves a 0-byte file that later
 # gets chmod+x'd and exec'd. Returns non-zero on failure.
+# A line that has stood still for a minute is given up. At a start the miner waits for this.
 ua_download() {
   url="$1"; out="$2"; tmp="$2.dl"
   if command -v curl >/dev/null 2>&1; then
-    curl -fL --retry 3 -o "$tmp" "$url" && mv "$tmp" "$out"
+    curl -fL --retry 3 --speed-limit 1000 --speed-time 60 -o "$tmp" "$url" && mv "$tmp" "$out"
   elif command -v wget >/dev/null 2>&1; then
-    wget -O "$tmp" "$url" && mv "$tmp" "$out"
+    wget --timeout=60 --tries=4 -O "$tmp" "$url" && mv "$tmp" "$out"
   else
     return 1
   fi
