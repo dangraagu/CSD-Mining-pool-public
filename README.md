@@ -169,8 +169,8 @@ Your miner authorizes as `<address>.solo` and mines **solo**:
 
 - Your shares are **excluded** from the pool (PPLNS) split.
 - If *your* rig solves a block, **you** are credited the **full block reward
-  minus the 2.5% pool fee** — no sharing — once the block confirms (15
-  confirmations), paid on the normal payout schedule.
+  minus the [pool fee](#payouts)** — no sharing — once the block has 100
+  confirmations (a little over 3 hours), paid on the normal payout schedule.
 - If you don't solve one, you earn nothing that round. Solo is **high-variance**:
   it shines with serious hashrate (or if you feel lucky), while pool mining pays
   smoother. Your payout **address is unchanged** — `solo` only changes *how* that
@@ -622,9 +622,14 @@ on laptops, where the CPU and GPU share one power/thermal budget — set
 Payouts are **batched by the pool about every 30 minutes**. Your shares accrue
 continuously; the pool settles all eligible miners together each cycle, so you
 won't see a payout the instant you find a share — wait for the next settlement.
-The **pool fee is 2.5%**, and your balance must reach the **minimum payout of
-0.001 CSD** to be included in a settlement (smaller balances roll over to the
-next one).
+Your balance must reach the **minimum payout of 0.001 CSD** to be included in a
+settlement (smaller balances roll over to the next one).
+
+**A block is paid a little over 3 hours after the pool finds it.** The network lets
+nobody spend a block's reward until 100 more blocks have come.
+
+The **pool fee is 0%** until the end of February 2027, and 1% after that. The
+[pool's own page](https://pool.yamaduo.no) always shows the current fee.
 
 ## Where to get an addr20
 

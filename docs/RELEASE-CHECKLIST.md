@@ -62,9 +62,9 @@ atomically, so stale docs ship with the binary.
 - [ ] **Reconcile `README.md` + `docs/HIVEOS.md` against the LIVE bridge**, not
       against memory. Verify these match production (fee, flags, payout cadence,
       solo semantics) by reading the live pool, not this repo:
-      - Fee % (README/HIVEOS solo section both cite **2.5 %** — confirm against
-        the running bridge, not this file).
-      - Payout cadence + `min_payout` + confirmation depth.
+      - Fee % (README "Payouts" — confirm against the running bridge, not this file).
+      - Payout cadence + `min_payout` + confirmation depth (README "Payouts" and "Solo
+        mining", HIVEOS "Solo mining").
       - Any new/removed CLI flag (`--backend`, `--address`, `--worker solo`,
         `--stats-port`, …) — every flag named in the docs must exist in the
         shipped `Cli`.
@@ -213,9 +213,9 @@ before tagging. This is the single gate that would have stopped v0.2.0.
 it reaches the fleet.** Run the exact artifact you are about to publish on a live
 rig pointed at the production pool.
 
-- [ ] **Run the candidate binary on the 5070 Ti dev rig** (or the matching arch
-      for the variant under test) against the live pool, and confirm **accepted
-      shares accrue with no reject/stale spike**:
+- [ ] **Run the candidate binary on a real card** (a rented one will do; it needs the
+      matching arch for the variant under test) against the live pool, and confirm
+      **accepted shares accrue with no reject/stale spike**:
       ```bash
       ./csd-pool-miner-<variant> --backend cuda --address <your 40-hex addr20>
       # In another shell, watch the miner's own stats endpoint:
