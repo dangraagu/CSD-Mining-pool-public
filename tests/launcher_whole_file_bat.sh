@@ -109,9 +109,16 @@ miners_end() {   # the stand-ins end by themselves when they see the file STOP
   while [[ "$(programs //FI "IMAGENAME eq $MINER" //NH)" == *"$MINER"* ]] && [ "$n" -lt $((20 * SLOW)) ]; do sleep 1; n=$((n + 1)); done
   sleep 1; rm -f "$REL/STOP"
 }
-stop_all() {     # the launcher too, with what it started
+stop_all() {     # the launcher too, with what it started. taskkill can leave it running: look, and try again
+  local pid="" n=0
   : > "$REL/STOP"
-  if kill -0 "$LAUNCHER" 2>/dev/null; then taskkill //F //T //PID "$(cat "/proc/$LAUNCHER/winpid")" >/dev/null 2>&1; fi
+  if kill -0 "$LAUNCHER" 2>/dev/null; then pid="$(cat "/proc/$LAUNCHER/winpid" 2>/dev/null)"; fi
+  while [ -n "$pid" ] && [ "$n" -lt $((10 * SLOW)) ]; do
+    taskkill //F //T //PID "$pid" >/dev/null 2>&1
+    alive "$pid" cmd.exe || break
+    n=$((n + 1)); sleep 0.5
+  done
+  [ "$n" -eq 0 ] || echo "  (it took $((n + 1)) times to stop the script that ran)"
   miners_end
 }
 cleanup() {
@@ -306,7 +313,7 @@ wait_for 60 more_than "$before" "$V27"
 check "5a mine-all-gpus.bat starts the miner"                         'tail_of all; cat "$LOG"' more_than "$before" "$V27"
 publish 0.2.8 "$SRC/mine-auto.bat"
 wait_for 60 more_than 0 "$V28"; rounds 3; count "$V28"
-check "5b it takes a new release, once"                               'echo "$N starts, $CARDS cards"; tail_of all; cat "$LOG"' test "$N" -eq "$CARDS"
+check "5b it takes a new release, once"                               'echo "$N starts, $CARDS cards"; grep -a "0\.2\.8" "$LOG"; tail_of all' test "$N" -eq "$CARDS"
 check "5c it is still running, and cmd.exe had no errors"             'cmd_errors all' runs_clean all
 
 # ── 6. a new wallet: create-wallet.bat (it always uses the cpu build) ─────
