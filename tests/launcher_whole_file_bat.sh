@@ -88,10 +88,19 @@ said()      { [[ "$(<"$SANDBOX/$1.txt")" =~ $2 ]]; }
 tail_of()   { tr -d '\r' < "$SANDBOX/$1.txt" | grep -v '^ *$' | tail -n 7; }
 
 LAUNCHER=""; WINDOWS=0
+# "start cmd" finds the stand-in on Windows 10, and the real cmd.exe on Windows Server 2025 (GitHub).
+# That one is not in the list of events, and STOP does not end it. So look for the scripts of this
+# test by the name of the work folder in their command line. No answer counts as "something is left".
+scripts_left() {
+  LEFT="$(CSD_T_NAME="${SANDBOX##*/}" timeout 30 powershell -NoProfile -Command '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "cmd.exe" -and "$($_.CommandLine)".Contains($env:CSD_T_NAME) } | ForEach-Object { $_.ProcessId }; "end"' 2>/dev/null | tr '\r\n' '  ')"
+  case "$LEFT" in *end*) LEFT="${LEFT%end*}" ;; *) LEFT="unknown" ;; esac
+  LEFT="${LEFT## }"; [ -n "${LEFT// /}" ]
+}
 launcher_is_there() {   # the one that we started, or a window that it has handed over to
   kill -0 "$LAUNCHER" 2>/dev/null && return 0
-  count '^cmd '; [ "$N" -gt "$WINDOWS" ] || return 1
-  field cmd 1; alive "$F" cmd.exe
+  count '^cmd '
+  if [ "$N" -gt "$WINDOWS" ]; then field cmd 1; alive "$F" cmd.exe && return 0; fi
+  scripts_left
 }
 wait_for() {   # wait_for <seconds> <command>: gives up early when the launcher has been gone for a while
   local end=$((SECONDS + $1 * SLOW)) seen=$SECONDS; shift
@@ -109,16 +118,19 @@ miners_end() {   # the stand-ins end by themselves when they see the file STOP
   while [[ "$(programs //FI "IMAGENAME eq $MINER" //NH)" == *"$MINER"* ]] && [ "$n" -lt $((20 * SLOW)) ]; do sleep 1; n=$((n + 1)); done
   sleep 1; rm -f "$REL/STOP"
 }
-stop_all() {     # the launcher too, with what it started. taskkill can leave it running: look, and try again
-  local pid="" n=0
+stop_all() {     # the launcher too, with what it started, and every window that it has opened
+  local pid n=0
   : > "$REL/STOP"
-  if kill -0 "$LAUNCHER" 2>/dev/null; then pid="$(cat "/proc/$LAUNCHER/winpid" 2>/dev/null)"; fi
-  while [ -n "$pid" ] && [ "$n" -lt $((10 * SLOW)) ]; do
-    taskkill //F //T //PID "$pid" >/dev/null 2>&1
-    alive "$pid" cmd.exe || break
+  if kill -0 "$LAUNCHER" 2>/dev/null; then taskkill //F //T //PID "$(cat "/proc/$LAUNCHER/winpid" 2>/dev/null)" >/dev/null 2>&1; fi
+  sleep 1
+  while scripts_left; do
+    if [ "$n" -ge $((10 * SLOW)) ]; then fail "test setup" "a script of an earlier step cannot be stopped: $LEFT"; break; fi
+    for pid in $LEFT; do
+      more_than 0 "^cmd $pid " || echo "  (still there after the stop, now ended: process $pid)"
+      taskkill //F //T //PID "$pid" >/dev/null 2>&1
+    done
     n=$((n + 1)); sleep 0.5
   done
-  [ "$n" -eq 0 ] || echo "  (it took $((n + 1)) times to stop the script that ran)"
   miners_end
 }
 cleanup() {
