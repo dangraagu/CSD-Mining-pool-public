@@ -340,10 +340,10 @@ assert_contains "mine-auto.bat: CSD_CANON_REORG_AHEAD set" \
 # belong under the `node` subcommand. Without `node` as the first arg, the binary exits 2
 # ("unexpected argument '--rpc'") and the relay NEVER STARTS fleet-wide. These assertions
 # lock in: (a) `node` appears as its own arg BEFORE --rpc and --peer-seeds in every launcher,
-# (b) the required --push-peers-file flag is present, (c) all 6 real seed multiaddrs are
+# (b) the required --push-peers-file flag is present, (c) all 5 seed multiaddrs are
 # present, (d) the broken "binary immediately followed by --rpc" shape is absent.
 echo
-echo "-- node subcommand precedes relay flags + push-peers-file + 6 seeds --"
+echo "-- node subcommand precedes relay flags + push-peers-file + 5 seeds --"
 
 # assert_before NAME FILE EARLIER_PATTERN LATER_PATTERN — both must exist and EARLIER must
 # be on a strictly lower line number than LATER (first match of each).
@@ -401,10 +401,20 @@ else
   ok "mine-auto.bat: relay binary launch line not immediately followed by --rpc (node present)"
 fi
 
-# All 6 real seed multiaddrs must be present in every launcher (the 3 NEW ones below were
-# previously missing). We check the 3 newly-added PeerIds specifically.
+# All 5 seed multiaddrs must be present in every launcher (the 3 below were previously
+# missing). There were 6 up to v0.2.4: one no longer answered.
 echo
-echo "-- all 6 seed multiaddrs present (3 were previously missing) --"
+echo "-- all 5 seed multiaddrs present, and the same in every launcher --"
+seeds_of() { grep -oE '/ip4/[0-9.]+/tcp/[0-9]+/p2p/[A-Za-z0-9]+' "$REPO_ROOT/$1" | sort; }
+want_seeds="$(seeds_of mine-auto.sh)"
+for launcher in hiveos/h-run.sh mine-auto.sh mine-auto.bat; do
+  got_seeds="$(seeds_of "$launcher")"
+  if [ "$(printf '%s\n' "$got_seeds" | sort -u | wc -l)" -eq 5 ] && [ "$got_seeds" = "$want_seeds" ]; then
+    ok "$launcher: 5 seeds, the same as in mine-auto.sh"
+  else
+    fail "$launcher: 5 seeds, the same as in mine-auto.sh" "got: $(printf '%s\n' "$got_seeds" | wc -l) seeds"
+  fi
+done
 for newseed in \
   '12D3KooWLydGAnXtXH4L37gVZWohAZNvKdFgHwVN4nhUzgrvX8cW' \
   '12D3KooWHKcjL8M5snr3GniC8xRtGJGbGhPSdGiqtZNRz6UFj1t3' \
