@@ -57,9 +57,10 @@ name: release
 #
 # FIRST-RUN ITERATION POINTS (these run on GitHub, not locally — watch the logs):
 #   * The CPU build is the safe one and should always succeed.
-#   * The NVIDIA/AMD builds are marked continue-on-error so a failure there does
-#     NOT block the CPU release. The AMD/OpenCL link step (vcpkg) is the most
-#     likely thing to need adjustment on the first run.
+#   * The NVIDIA/AMD builds are marked continue-on-error, so a test build still gives
+#     the CPU build when one of them fails. On a tag the "release" job then stops: it
+#     publishes nothing unless every file is there. The AMD/OpenCL link step (vcpkg) is
+#     the most likely thing to need adjustment.
 
 on:
   push:
@@ -534,12 +535,23 @@ jobs:
           # Flatten dist-windows/ and dist-linux/ into one dist/.
           find artifacts -type f -exec cp -t dist/ {} +
           cd dist
+          # Every file that a rig, an installer or a guide asks for must be here, or nothing
+          # is published. The GPU builds may fail without stopping the build jobs, and a rig
+          # that does not find its GPU build takes the CPU build and stays there.
+          # (tests/release_has_every_file.sh runs this step.)
+          missing=0
+          for f in csd-pool-miner-{cpu,nvidia,amd}.exe csd-pool-miner-linux-{cpu,nvidia,amd} \
+                   csd-relay-node mine-auto.sh mine-auto.bat csd-dashboard.sh csd-dashboard.bat \
+                   latest-version.txt csdpool.tar.gz; do
+            [ -s "$f" ] || { echo "::error::$f is missing or empty, so this release is not published"; missing=1; }
+          done
+          [ "$missing" -eq 0 ] || exit 1
           # One checksums file over every published asset (sha256sum format:
           # "<hex>  <filename>"), which verify-file / sha256sum -c read back.
           # Build an explicit file list that EXCLUDES SHA256SUMS itself so the
           # digests file can never (self-)reference a partially-written copy of
           # itself regardless of glob/redirect ordering.
-          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' | sort > .asset-list
+          find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name .asset-list -printf '%P\n' | sort > .asset-list
           xargs -a .asset-list sha256sum -- > SHA256SUMS
           rm -f .asset-list
           echo "=== SHA256SUMS ==="

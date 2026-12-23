@@ -907,6 +907,13 @@ LAST_UPDATE_CHECK=0 # epoch seconds of the last update poll
 do_update_check() {
   local latest
   latest="$(latest_tag || true)"
+  if [ -z "$latest" ] && [ "$INSTALLED" = "none" ]; then
+    # Nothing runs yet: the network is not up after a power cut, or GitHub is silent just
+    # as this script has replaced itself. LAST_UPDATE_CHECK stays as it is, so the loop
+    # asks again at its next tick, and not after CHECK_MIN minutes.
+    echo "[$(date '+%H:%M:%S')] GitHub does not answer, so nothing is mining yet. Next try in ${LIVE_SEC}s."
+    return 0
+  fi
   if [ -n "$latest" ] && should_update "$INSTALLED" "$latest"; then
     echo "[$(date '+%H:%M:%S')] update: $INSTALLED -> $latest  (verify, then swap + restart)"
     stop_miners

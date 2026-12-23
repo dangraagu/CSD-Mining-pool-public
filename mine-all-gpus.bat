@@ -258,6 +258,8 @@ move /Y "!NEWBIN!" "%BIN%" >nul
 if not !errorlevel!==0 (
   echo [%time%] [X] could not swap in the new binary; keeping current.
   if exist "!NEWBIN!" del /f /q "!NEWBIN!" >nul 2>&1
+  REM The miners were stopped for the swap, so start them again.
+  if /i "!MODE!"=="poll" call :start_all
   goto :eof
 )
 set "INSTALLED=!LATEST!"

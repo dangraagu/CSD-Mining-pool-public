@@ -47,6 +47,11 @@ fetch new versions by itself. Scripts that are already on your PC cannot repair 
 The installer fetches the launchers and the service scripts again, and keeps your saved
 address. If you use `create-wallet.bat` or `csd-dashboard.bat`, download them again by hand.
 
+**The installer ends by starting `mine-auto.bat`, and now that mines**: one window for itself
+and one for each card. If you use the Windows service or `mine-all-gpus.bat` instead, close
+all of these windows before you start yours (the service: `sc start csd-pool-miner`).
+Otherwise two miners share each card.
+
 Prefer to run the binary yourself? Grab the matching
 `csd-pool-miner-<nvidia|amd|cpu>.exe` from
 [Releases](https://github.com/dangraagu/CSD-Mining-pool-public/releases/latest)
@@ -96,8 +101,8 @@ One of:
   the `opencl` feature.
 - **CPU only** — no GPU or driver required; works out of the box.
 
-The default prebuilt binary is **CPU-only**. For GPU mining, use a release built
-with the matching feature (see [Building](#building)).
+Each release has a prebuilt binary for each of the three: `nvidia`, `amd` and `cpu`. The
+installers pick the one for your card. To build it yourself, see [Building](#building).
 
 ## Quick start
 
@@ -112,25 +117,27 @@ MINER=~/.local/share/csd-pool-miner/csd-pool-miner-linux-cpu   # or -nvidia / -a
 
 That's it. The miner will:
 
-1. auto-detect the best backend (tries CUDA → OpenCL → CPU),
+1. use the backend that this build is made for (`nvidia`: CUDA, `amd`: OpenCL, `cpu`: CPU),
 2. connect to the CSD pool,
 3. start submitting shares for `<YOUR_ADDR20>`.
 
 ### Choosing a backend
 
-Auto-detect is the default. To force one:
+You normally choose the build, and not the backend. **A GPU build never falls back to the
+CPU by itself:** if it cannot use the card, it stops and says why.
 
 ```sh
-"$MINER" --address <YOUR_ADDR20> --backend auto      # default: cuda -> opencl -> cpu
-"$MINER" --address <YOUR_ADDR20> --backend cuda       # NVIDIA
-"$MINER" --address <YOUR_ADDR20> --backend opencl     # AMD / other
-"$MINER" --address <YOUR_ADDR20> --backend cpu        # CPU only
+"$MINER" --address <YOUR_ADDR20> --backend cuda       # NVIDIA: the default of the nvidia build
+"$MINER" --address <YOUR_ADDR20> --backend opencl     # AMD / other: the default of the amd build
+"$MINER" --address <YOUR_ADDR20> --backend cpu        # CPU: the default of the cpu build, works in all three
+"$MINER" --address <YOUR_ADDR20> --backend auto       # the GPU backend that this build has
+"$MINER" --address <YOUR_ADDR20> --backend auto --allow-cpu-fallback   # and the CPU if the card does not work
 ```
 
 ### Useful extras
 
 ```sh
-"$MINER" devices         # list detected GPUs (handy if auto keeps picking CPU)
+"$MINER" devices         # list detected GPUs (handy if it does not find your card)
 "$MINER" --list-devices  # same list, as a flag
 "$MINER" selftest        # cross-check every backend vs the reference CPU hasher + probe pool reachability
 ```
@@ -537,9 +544,13 @@ restart the miner on the new build:
   [`deploy/systemd/`](deploy/systemd/) ([README](deploy/systemd/README.md)).
 
 **Fail-safe is the rule everywhere:** any update failure (no network, GitHub
-rate-limit, SHA mismatch, partial download, disk full) is logged and the rig
-keeps mining on the binary it already has — an update problem can never strand or
-brick a rig.
+rate-limit, SHA mismatch, partial download, disk full) is logged, and a rig that
+is mining keeps mining on the binary it already has.
+
+**Only the start of `mine-auto` needs GitHub.** It fetches the latest version before
+the first miner starts. When GitHub does not answer, for example because the network
+is not up yet after a power cut, it says so and asks again every half minute until
+it does.
 
 ### The bundled relay is off
 
@@ -625,8 +636,11 @@ won't see a payout the instant you find a share — wait for the next settlement
 Your balance must reach the **minimum payout of 0.001 CSD** to be included in a
 settlement (smaller balances roll over to the next one).
 
-**A block is paid a little over 3 hours after the pool finds it.** The network lets
-nobody spend a block's reward until 100 more blocks have come.
+**A block is paid a little over 3 hours after the pool finds it, at the earliest.** The
+network lets nobody spend a block's reward until 100 more blocks have come. With few
+miners it can take hours or days before the pool finds one. The pool can also put payouts
+on hold while it checks them. Its page says so then, and what you have earned is paid
+afterwards.
 
 The **pool fee is 0%** until the end of February 2027, and 1% after that. The
 [pool's own page](https://pool.yamaduo.no) always shows the current fee.

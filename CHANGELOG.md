@@ -12,6 +12,9 @@
   more, in the folder where your scripts are. It fetches the two launchers and the two
   service scripts again, and keeps your saved address. If you use `create-wallet.bat` or
   `csd-dashboard.bat`, download them again by hand.
+- **The installer ends by starting `mine-auto.bat`, and now that mines.** If you use the
+  Windows service or `mine-all-gpus.bat` instead, close all of its windows before you
+  start yours. Otherwise two miners share each card.
 - What was wrong. Each fault hid the next one:
   - In `mine-auto.bat` the `)` in `GPU(s).` ended the block that the line is in.
   - So did a `)` in the path, as in `mine-auto (1).bat`, which is what a browser calls a
@@ -29,6 +32,8 @@
 - **`csd-dashboard.bat` did not start either**, because of the line ends, and its
   `--update` always refused, because it too took the bytes for text. Both work now.
 - When GitHub does not answer, `mine-auto.bat` now says so, and when it will try again.
+- When `mine-all-gpus.bat` cannot put a new version in its place, the old miners now start
+  again. Until now all cards stood still until the next check, 15 minutes later.
 - **A new test runs the whole files in the real cmd.exe**
   (`tests/launcher_whole_file_bat.sh`), and the release build now runs the Windows tests
   on Windows. Until now they were skipped there, and most ran only pieces of the files.
@@ -47,6 +52,13 @@
   start. It is called as before when the miner itself keeps ending.
 - The log says that it waits, and why: `stratum: no connection to ... yet`.
 - It still ends, and now says why, when the pool does not accept the payout address.
+
+### `mine-auto` does not wait 15 minutes for the network
+
+- `mine-auto` fetches the latest version before the first miner starts. When GitHub did
+  not answer, nothing mined, and it asked again after 15 minutes. That could happen when a
+  machine started faster than its network after a power cut. **As long as nothing mines, it
+  now asks again every half minute**, and says so (`mine-auto.sh` and `mine-auto.bat`).
 
 ### Windows: the miner can get away from a pool that has gone silent
 
@@ -94,8 +106,9 @@
   miner's own header and coinbase code against five real blocks mined after height
   168,000 (`tests/pq_real_blocks.rs`).
 - **The guides say what the pool does now.** There is no fee until the end of February
-  2027, and 1% after that. A block is paid a little over 3 hours after it is found,
-  because the network lets nobody spend its reward until 100 more blocks have come.
+  2027, and 1% after that. A block is paid a little over 3 hours after it is found, at
+  the earliest, because the network lets nobody spend its reward until 100 more blocks
+  have come.
 
 ## v0.2.4 — 2026-07-19 — whole-rig HiveOS stats + GPU-model reporting
 

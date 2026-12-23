@@ -348,7 +348,14 @@ REM With curl, like the other files. Invoke-WebRequest hands this file over as b
 REM as text: the version became "48" (the code of "0"), and no update was ever seen.
 for /f "usebackq delims=" %%v in (`curl -L -f -s -m 60 "https://github.com/%REPO%/releases/latest/download/latest-version.txt"`) do set "LATEST=%%v"
 if not defined LATEST (
-  echo [%time%] no answer from GitHub about the latest version. Next try in %CHECK_MIN% min.
+  if "!INSTALLED!"=="none" (
+    REM Nothing runs yet: the network is not up, or GitHub is silent. Let the loop ask
+    REM again at its next tick, and not after CHECK_MIN minutes.
+    set /a ELAPSED=%CHECK_MIN%*60
+    echo [%time%] no answer from GitHub about the latest version, so nothing is mining yet. Next try in %LIVE_SEC% s.
+  ) else (
+    echo [%time%] no answer from GitHub about the latest version. Next try in %CHECK_MIN% min.
+  )
   goto :eof
 )
 
